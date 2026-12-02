@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1B1E26"/>
+      <stop offset="55%" stop-color="#111318"/>
+      <stop offset="100%" stop-color="#090A0D"/>
+    </linearGradient>
+    <radialGradient id="cyanHalo" cx="62%" cy="38%" r="54%">
+      <stop offset="0%" stop-color="#12F3F3" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#12F3F3" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#12F3F3" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#12F3F3" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="cMetal" x1="0.15" y1="0.1" x2="0.85" y2="0.95">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#D7DCE6"/>
+      <stop offset="100%" stop-color="#8C95A6"/>
+    </linearGradient>
+    <linearGradient id="cyanArc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6BFFFF"/>
+      <stop offset="45%" stop-color="#12F3F3"/>
+      <stop offset="100%" stop-color="#0AA8B8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Obsidian Squircle Base -->
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#bgGrad)"/>
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#cyanHalo)"/>
+  <rect x="13.5" y="13.5" width="229" height="229" rx="52.5" fill="none" stroke="url(#rimGrad)" stroke-width="3"/>
+
+  <!-- Subtle architectural dial track -->
+  <circle cx="128" cy="128" r="72" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+
+  <!-- Sculptural Geometric 'C' (Calendro + Time Orbital) -->
+  <!-- Opens smoothly toward 3 o'clock (-42 deg to +42 deg open mouth) -->
+  <path d="M 181.5 80.0 A 72 72 0 1 0 181.5 176.0"
+        fill="none" stroke="url(#cMetal)" stroke-width="22" stroke-linecap="round"/>
+
+  <!-- Luminous #12F3F3 active time sweep along the upper-right crest of the C -->
+  <path d="M 128 56 A 72 72 0 0 1 181.5 80.0"
+        fill="none" stroke="url(#cyanArc)" stroke-width="22" stroke-linecap="round"/>
+
+  <!-- Minimal inner calendar grid dots (3x2 week rhythm) -->
+  <circle cx="104" cy="112" r="7.5" fill="#FFFFFF" fill-opacity="0.28"/>
+  <circle cx="128" cy="112" r="7.5" fill="#12F3F3"/>
+  <circle cx="152" cy="112" r="7.5" fill="#FFFFFF" fill-opacity="0.28"/>
+  <circle cx="104" cy="144" r="7.5" fill="#FFFFFF" fill-opacity="0.28"/>
+  <circle cx="128" cy="144" r="7.5" fill="#FFFFFF" fill-opacity="0.28"/>
+
+  <!-- Crisp cyan checkmark inside the 6th slot (Tasks + Completion) -->
+  <path d="M 145 144 L 151 150 L 162 138"
+        fill="none" stroke="#12F3F3" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Glowing 'Now' beacon at the open mouth of the C -->
+  <circle cx="196" cy="128" r="15" fill="#12F3F3" fill-opacity="0.20"/>
+  <circle cx="196" cy="128" r="8.5" fill="#12F3F3"/>
+</svg>

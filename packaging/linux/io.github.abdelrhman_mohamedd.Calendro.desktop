@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Calendro
+GenericName=Calendar and Task Manager
+Comment=Lightweight, offline-first desktop calendar and task manager
+Exec=calendro
+Icon=io.github.abdelrhman_mohamedd.Calendro
+Terminal=false
+Categories=Office;Calendar;Utility;
+StartupWMClass=io.github.abdelrhman_mohamedd.Calendro

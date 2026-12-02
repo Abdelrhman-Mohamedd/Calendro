@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "calendro"
+version = "0.1.0"
+description = "A lightweight, offline-first desktop calendar and task manager for Windows and Linux."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6-Essentials>=6.7",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.gui-scripts]
+calendro = "app:main"
+
+[tool.setuptools]
+py-modules = ["app"]
+packages = ["core", "storage", "ui"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

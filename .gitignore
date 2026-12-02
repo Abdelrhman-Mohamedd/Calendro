@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+dist/
+build/
+releases/
+*.egg-info/
+*.db
+*.db-shm
+*.db-wal
+.flatpak-builder/
+repo/
+

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.abdelrhman_mohamedd.Calendro</id>
+  <name>Calendro</name>
+  <summary>Lightweight, offline-first desktop calendar and task manager</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.abdelrhman_mohamedd">
+    <name>Abdelrhman Mohamed</name>
+  </developer>
+  <description>
+    <p>
+      Calendro is a clean, offline-first desktop calendar and task manager built with Python,
+      PySide6, and SQLite. Organize appointments, multi-day all-day entries, timed tasks, and
+      unscheduled Inbox tasks without accounts, cloud services, or background daemons.
+    </p>
+    <ul>
+      <li>Month, Week, and Day Focus views with click-to-focus on any day</li>
+      <li>Permanent Left Rail with interactive Mini Calendar, Inbox, and manual Overdue rollover</li>
+      <li>Drag-and-drop scheduling, right-click quick actions, and non-blocking Undo</li>
+      <li>Offline Quick Search, RFC 5545 .ics export, and SQLite backup and restore</li>
+      <li>System-aware Light and Dark themes plus a built-in interactive User Manual</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.abdelrhman_mohamedd.Calendro.desktop</launchable>
+  <url type="homepage">https://github.com/Abdelrhman-Mohamedd/Calendro</url>
+  <url type="bugtracker">https://github.com/Abdelrhman-Mohamedd/Calendro/issues</url>
+  <url type="vcs-browser">https://github.com/Abdelrhman-Mohamedd/Calendro</url>
+  <categories>
+    <category>Office</category>
+    <category>Calendar</category>
+  </categories>
+  <branding>
+    <color type="primary" scheme_preference="light">#12F3F3</color>
+    <color type="primary" scheme_preference="dark">#0F1012</color>
+  </branding>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-12-02">
+      <description>
+        <p>Initial release of Calendro featuring Month, Week, and Day Focus views, permanent Left Rail with Mini Calendar and Inbox, drag-and-drop scheduling, offline search, .ics export, SQLite backups, Light and Dark themes, and an interactive User Manual.</p>
+      </description>
+    </release>
+  </releases>
+</component>
