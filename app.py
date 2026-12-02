@@ -52,10 +52,16 @@ def main(argv: list[str] | None = None) -> int:
         if sys.platform == "win32"
         else [_resource_path("resources", "icons", "calendro.svg"), _resource_path("resources", "icons", "calendro.ico")]
     )
+    icon_set = False
     for icon_path in icon_candidates:
         if icon_path.exists():
             app.setWindowIcon(QIcon(str(icon_path)))
+            icon_set = True
             break
+    if not icon_set:
+        themed = QIcon.fromTheme(APP_ID)
+        if not themed.isNull():
+            app.setWindowIcon(themed)
 
     clock = SystemClock()
     with Database() as db:

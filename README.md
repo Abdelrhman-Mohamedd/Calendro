@@ -4,6 +4,8 @@
 
 A lightweight, offline-first desktop calendar and task manager for Windows and Linux built with Python, PySide6 (`QtWidgets`), and SQLite.
 
+![Calendro Week View (Dark)](docs/screenshots/week-dark.png)
+
 ## Highlights
 
 - **Month, Week, and Day Focus views (`Ctrl+1` / `2` / `3`)** — Full monthly grid with continuous multi-day ribbons, borderless daily-list Week view (no empty 24-hour ruler), and spacious 1-day Focus view for any day.

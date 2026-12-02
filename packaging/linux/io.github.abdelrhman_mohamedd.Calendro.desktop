@@ -6,5 +6,6 @@ Comment=Lightweight, offline-first desktop calendar and task manager
 Exec=calendro
 Icon=io.github.abdelrhman_mohamedd.Calendro
 Terminal=false
-Categories=Office;Calendar;Utility;
+Categories=Office;Calendar;
 StartupWMClass=io.github.abdelrhman_mohamedd.Calendro
+

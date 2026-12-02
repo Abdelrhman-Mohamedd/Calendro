@@ -23,6 +23,24 @@
     </ul>
   </description>
   <launchable type="desktop-id">io.github.abdelrhman_mohamedd.Calendro.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/Abdelrhman-Mohamedd/Calendro/main/docs/screenshots/week-dark.png</image>
+      <caption>Week view in Dark theme with Mini Calendar, Inbox, and Overdue rollover</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/Abdelrhman-Mohamedd/Calendro/main/docs/screenshots/month-dark.png</image>
+      <caption>Month view showing continuous multi-day ribbons and daily task counts</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/Abdelrhman-Mohamedd/Calendro/main/docs/screenshots/day-focus-dark.png</image>
+      <caption>Day Focus view with dedicated all-day banner and chronological schedule</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/Abdelrhman-Mohamedd/Calendro/main/docs/screenshots/week-light.png</image>
+      <caption>Week view in crisp Light theme</caption>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/Abdelrhman-Mohamedd/Calendro</url>
   <url type="bugtracker">https://github.com/Abdelrhman-Mohamedd/Calendro/issues</url>
   <url type="vcs-browser">https://github.com/Abdelrhman-Mohamedd/Calendro</url>
@@ -43,3 +61,4 @@
     </release>
   </releases>
 </component>
+
