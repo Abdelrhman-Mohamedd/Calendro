@@ -31,4 +31,4 @@ modules:
     sources:
       - type: git
         url: https://github.com/Abdelrhman-Mohamedd/Calendro.git
-        commit: 1d6ef26e687953213df4769da004de04d65bf9a5
+        commit: 94a54865520fa142c26c765e41dbd1429aff9163
