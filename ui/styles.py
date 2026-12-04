@@ -118,6 +118,32 @@ DARK_THEME = ThemePalette(
 )
 
 
+CATEGORY_COLORS_DARK: dict[str, str] = {
+    "study": "#60A5FA",
+    "work": "#8B95F6",
+    "personal": "#34D399",
+    "health": "#FBBF24",
+    "deadline": "#F87171",
+}
+
+CATEGORY_COLORS_LIGHT: dict[str, str] = {
+    "study": "#2563EB",
+    "work": "#4F46E5",
+    "personal": "#059669",
+    "health": "#D97706",
+    "deadline": "#DC2626",
+}
+
+
+def category_color(category: str, palette: ThemePalette) -> str | None:
+    """Return theme-tuned accent hex color for a category, or None if uncategorized."""
+    key = (category or "").strip().lower()
+    if not key:
+        return None
+    table = CATEGORY_COLORS_DARK if palette.name == "dark" else CATEGORY_COLORS_LIGHT
+    return table.get(key)
+
+
 def detect_system_theme() -> str:
     """Detect whether the desktop environment is currently using dark mode."""
     app = QGuiApplication.instance()
@@ -470,5 +496,151 @@ def build_stylesheet(p: ThemePalette) -> str:
     }}
     QPushButton#toastCloseButton:hover {{
         color: {p.text_primary};
+    }}
+    QFrame#dayHeaderBar {{
+        background-color: {p.surface_bg};
+        border-bottom: 1px solid {p.grid_hour_line};
+    }}
+    QFrame#dayDocToolbar {{
+        background-color: {p.surface_bg};
+        border-bottom: 1px solid {p.grid_hour_line};
+    }}
+    QFrame#dayDocTableBar {{
+        background-color: {p.sidebar_bg};
+        border-bottom: 1px solid {p.border};
+    }}
+    QFrame#dayDocFindBar {{
+        background-color: {p.sidebar_bg};
+        border-bottom: 1px solid {p.border};
+    }}
+    QFrame#dayDocFooter {{
+        background-color: {p.surface_bg};
+        border-top: 1px solid {p.grid_hour_line};
+    }}
+    QFrame#dayDocOutline {{
+        background-color: {p.sidebar_bg};
+        border-left: 1px solid {p.border};
+    }}
+    QListWidget#docOutlineList {{
+        background-color: transparent;
+        color: {p.text_secondary};
+        border: none;
+        outline: 0;
+        font-size: 12px;
+    }}
+    QListWidget#docOutlineList::item {{
+        padding: 5px 8px;
+        border-radius: 5px;
+    }}
+    QListWidget#docOutlineList::item:hover {{
+        background-color: {p.hover_tint};
+        color: {p.text_primary};
+    }}
+    QListWidget#docOutlineList::item:selected {{
+        background-color: {p.hover_tint};
+        color: {p.now_line};
+        font-weight: 600;
+    }}
+    QFrame#dayDocTabBar {{
+        background-color: {p.surface_bg};
+        border-bottom: 1px solid {p.grid_hour_line};
+    }}
+    QPushButton#docTabButton {{
+        background-color: transparent;
+        color: {p.text_muted};
+        border: 1px solid transparent;
+        border-radius: 7px;
+        padding: 5px 13px;
+        font-size: 13px;
+        font-weight: 500;
+    }}
+    QPushButton#docTabButton:hover {{
+        background-color: {p.hover_tint};
+        color: {p.text_primary};
+    }}
+    QPushButton#docTabButton:checked {{
+        background-color: {p.surface_alt_bg};
+        color: {p.text_primary};
+        border: 1px solid {p.border};
+        font-weight: 600;
+    }}
+    QPushButton#docActionPill {{
+        background-color: transparent;
+        color: {p.text_secondary};
+        border: 1px solid {p.border};
+        border-radius: 7px;
+        padding: 4px 12px;
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QPushButton#docActionPill:hover {{
+        background-color: {p.hover_tint};
+        color: {p.text_primary};
+        border-color: {p.now_line};
+    }}
+    QPushButton#docActionPill:checked {{
+        background-color: {p.surface_alt_bg};
+        color: {p.now_line};
+        border-color: {p.now_line};
+    }}
+    QFrame#toolbarSeparator {{
+        background-color: {p.border};
+        border: none;
+    }}
+    QPushButton#docToolButton {{
+        background-color: transparent;
+        color: {p.text_secondary};
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 0px;
+        font-size: 13px;
+        font-weight: 600;
+    }}
+    QPushButton#docToolButton:hover {{
+        background-color: {p.hover_tint};
+        color: {p.text_primary};
+    }}
+    QPushButton#docToolButton:checked {{
+        background-color: {p.surface_alt_bg};
+        color: {p.now_line};
+        border: 1px solid {p.border};
+    }}
+    QComboBox#docStyleCombo {{
+        background-color: {p.surface_alt_bg};
+        color: {p.text_primary};
+        border: 1px solid {p.border};
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-size: 13px;
+        font-weight: 500;
+    }}
+    QComboBox#docStyleCombo:hover {{
+        background-color: {p.hover_tint};
+        border-color: {p.now_line};
+    }}
+    QComboBox#docStyleCombo::drop-down {{
+        border: none;
+        width: 18px;
+    }}
+    QComboBox#docStyleCombo QAbstractItemView {{
+        background-color: {p.sidebar_bg};
+        color: {p.text_primary};
+        border: 1px solid {p.border};
+        selection-background-color: {p.hover_tint};
+        selection-color: {p.text_primary};
+        outline: 0;
+        padding: 4px;
+    }}
+    QTextEdit#dayDocEditor {{
+        background-color: {p.surface_bg};
+        color: {p.text_primary};
+        border: none;
+        padding: 0px;
+        selection-background-color: {p.event_stripe};
+        selection-color: #FFFFFF;
+    }}
+    QSplitter#dayFocusSplitter::handle {{
+        background-color: {p.grid_hour_line};
+        width: 1px;
     }}
     """

@@ -43,7 +43,7 @@ jobs:
       - name: Build Linux standalone bundle
         run: |
           pyinstaller --clean --noconfirm packaging/linux/calendro.spec
-          VERSION="${GITHUB_REF_NAME:-v0.1.0}"
+          VERSION="${GITHUB_REF_NAME:-v0.2.0}"
           VERSION="${VERSION#v}"
           STAGE="Calendro-${VERSION}-linux-x86_64"
           mkdir -p "${STAGE}"
@@ -71,7 +71,7 @@ jobs:
       - name: Build Windows portable ZIP and Inno Setup installer
         shell: pwsh
         run: |
-          $ver = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.1.0' }
+          $ver = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.2.0' }
           .\packaging\windows\build_windows.ps1 -Version $ver
       - uses: actions/upload-artifact@v4
         with:

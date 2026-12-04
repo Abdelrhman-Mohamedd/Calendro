@@ -22,7 +22,41 @@ def test_migrations_create_schema_and_are_idempotent() -> None:
         row[0]
         for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     }
-    assert {"items", "app_settings"}.issubset(tables)
+    assert {"items", "app_settings", "day_notes", "documents", "document_day_refs"}.issubset(tables)
+    conn.close()
+
+
+def test_migration_upgrades_v1_and_v2_databases_to_v3() -> None:
+    from storage.migrations import _migrate_to_v1, _migrate_to_v2
+
+    conn = sqlite3.connect(":memory:")
+    with conn:
+        _migrate_to_v1(conn)
+        _migrate_to_v2(conn)
+        conn.execute(
+            """
+            INSERT INTO day_notes (note_date, content_html, plain_text, updated_at)
+            VALUES ('2026-06-05', '<h1>Exam Plan</h1>', 'Exam Plan\nRevise', '2026-06-05T09:00:00')
+            """
+        )
+        conn.execute("PRAGMA user_version = 2")
+    assert get_schema_version(conn) == 2
+
+    version = run_migrations(conn)
+    assert version == LATEST_SCHEMA_VERSION
+
+    doc_row = conn.execute("SELECT id, title, plain_text, completed, pinned, sort_order FROM documents").fetchone()
+    assert doc_row is not None
+    assert doc_row[1] == "Exam Plan"
+    assert doc_row[3] == 0
+    assert doc_row[4] == 0
+    assert doc_row[5] == 0
+
+    ref_row = conn.execute(
+        "SELECT document_id, ref_date FROM document_day_refs WHERE document_id = ?",
+        (doc_row[0],),
+    ).fetchone()
+    assert ref_row == (doc_row[0], "2026-06-05")
     conn.close()
 
 

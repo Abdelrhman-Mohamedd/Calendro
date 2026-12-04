@@ -29,10 +29,14 @@ SHORTCUT_MAP: dict[str, str] = {
     "Ctrl+Shift+N": "Create a new scheduled Task",
     "Ctrl+U": "Focus Inbox Quick Capture",
     "Ctrl+K": "Open Offline Quick Search",
-    "Ctrl+F": "Open Offline Quick Search",
+    "Ctrl+F": "Find in Document (in Docs) / Quick Search",
+    "Ctrl+H": "Find & Replace Inside Document (in Docs)",
     "Ctrl+1": "Switch to Month View",
     "Ctrl+2": "Switch to Week View",
+    "Ctrl+W": "Switch to Week View",
     "Ctrl+3": "Switch to Day Focus View",
+    "Ctrl+4": "Switch to Documents Workspace",
+    "Ctrl+Shift+D": "Create New Inbox Document",
     "Alt+Left": "Previous Month, Week, or Day",
     "Alt+Right": "Next Month, Week, or Day",
     "Ctrl+T": "Jump to Today",
@@ -184,7 +188,7 @@ def _build_topics() -> list[_ManualTopic]:
         _ManualTopic(
             key="views",
             title="Overview & Views",
-            search_blob="welcome overview month week day focus views switch navigate today offline",
+            search_blob="welcome overview month week day focus document rich editor headers checklist tables colors split views switch navigate today offline",
             html_body="""
                 <h2>Welcome to Calendro</h2>
                 <p><b>Calendro</b> is a fast, 100% offline desktop calendar and task manager.
@@ -199,8 +203,12 @@ def _build_topics() -> list[_ManualTopic]:
                     only your scheduled items with their times (no empty 24-hour ruler), all-day
                     ribbons, inline notes previews, and a live current-time line.</li>
                     <li><b>Day Focus View (<code>Ctrl+3</code>):</b> Spacious 1-day agenda for
-                    <b>any day you choose</b>, showing a dedicated time column alongside full
-                    titles and multi-line notes.</li>
+                    <b>any day you choose</b>, showing referenced documents, all-day ribbons, a
+                    dedicated time column, and multi-line notes.</li>
+                    <li><b>Documents Workspace (<code>Ctrl+4</code>):</b> Full-page Word-style
+                    editor for your Inbox Documents with headings (H1–H3), bold/italic/underline/strike,
+                    text &amp; highlight colors, clickable circular checklists, lists, dashed dividers,
+                    and tables.</li>
                 </ul>
 
                 <h3>Focusing Any Day</h3>
@@ -260,12 +268,17 @@ def _build_topics() -> list[_ManualTopic]:
                 <p>The Left Rail keeps your <b>Mini Calendar</b> above your unscheduled
                 <b>Inbox</b> so daily planning is always within reach.</p>
 
-                <h3>Quick Capture</h3>
+                <h3>Quick Capture &amp; Inbox Documents</h3>
                 <ul>
                     <li>Press <code>Ctrl+U</code> (or click <b>Capture a task…</b>), type a title,
                     and press <code>Enter</code> to save immediately.</li>
-                    <li>Click an Inbox task to schedule it, or drag it straight onto any day in
-                    Week or Month view.</li>
+                    <li>Click the <b>New Document</b> page icon (or press <code>Ctrl+Shift+D</code>)
+                    to create a rich Word-style Document directly in your Inbox.</li>
+                    <li>Drag any Document from Inbox onto one or more days in Week or Month view to
+                    pin it as a clickable <b>reference</b> — the Document stays in Inbox until you
+                    check it off as completed or delete it.</li>
+                    <li>Finished Documents tuck neatly into a collapsible <b>Completed Docs (N)</b>
+                    section at the bottom of Inbox so you can browse or reopen them anytime.</li>
                 </ul>
 
                 <h3>Manual Overdue Rollover</h3>
@@ -365,8 +378,14 @@ def _build_topics() -> list[_ManualTopic]:
                 <ul>
                     <li><b>Linux:</b> <code>~/.local/share/calendro/calendro.db</code></li>
                     <li><b>Windows:</b> <code>%LOCALAPPDATA%\\calendro\\calendro.db</code></li>
-                    <li>Export to standard <b>.ics</b> format or create/restore safe online SQLite
-                    <b>.db</b> backups anytime via <b>Settings → Data</b>.</li>
+                    <li>Export any Document to clean print-ready <b>.pdf</b> or GitHub-flavored
+                    <b>.md</b> via <b>Export ▾</b> in Docs, or import local <b>.md</b> files via
+                    <b>Settings → Data</b> / drag-and-drop.</li>
+                    <li>Use the top-bar <b>Focus</b> pill for quiet 25m / 50m / custom Pomodoro
+                    sessions, and the <b>All ▾</b> pill to filter by color category (Study, Work,
+                    Personal, Health, Deadline).</li>
+                    <li>Import or export standard <b>.ics</b> calendars (including recurring timetables)
+                    or create/restore safe online SQLite <b>.db</b> backups anytime via <b>Settings → Data</b>.</li>
                 </ul>
             """,
             actions=[
@@ -388,8 +407,12 @@ def _build_topics() -> list[_ManualTopic]:
                     <tr><td class="key"><code>Ctrl+N</code></td><td>New Event</td></tr>
                     <tr><td class="key"><code>Ctrl+Shift+N</code></td><td>New Scheduled Task</td></tr>
                     <tr><td class="key"><code>Ctrl+U</code></td><td>Focus Inbox Quick Capture</td></tr>
-                    <tr><td class="key"><code>Ctrl+K</code> / <code>Ctrl+F</code></td><td>Offline Quick Search</td></tr>
-                    <tr><td class="key"><code>Ctrl+1</code> / <code>2</code> / <code>3</code></td><td>Month / Week / Day Focus View</td></tr>
+                    <tr><td class="key"><code>Ctrl+K</code></td><td>Offline Quick Search</td></tr>
+                    <tr><td class="key"><code>Ctrl+F</code> / <code>Ctrl+H</code></td><td>Find / Find &amp; Replace in Docs (or Quick Search)</td></tr>
+                    <tr><td class="key"><code>Ctrl+1</code> / <code>2</code> / <code>3</code> / <code>4</code></td><td>Month / Week / Day Focus / Docs View</td></tr>
+                    <tr><td class="key"><code>Ctrl+W</code></td><td>Jump to Week View</td></tr>
+                    <tr><td class="key"><code>Ctrl+Shift+D</code></td><td>New Inbox Document</td></tr>
+                    <tr><td class="key"><code>Esc</code></td><td>Close Document &amp; Return to Calendar</td></tr>
                     <tr><td class="key"><code>Alt+Left</code> / <code>Alt+Right</code></td><td>Previous / Next Month, Week, or Day</td></tr>
                     <tr><td class="key"><code>Ctrl+T</code></td><td>Jump to Today</td></tr>
                     <tr><td class="key"><code>Ctrl+B</code></td><td>Show / Hide Left Rail</td></tr>

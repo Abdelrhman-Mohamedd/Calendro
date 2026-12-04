@@ -16,8 +16,26 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.models import Item, ScheduleKind
+from core.models import Document, Item, ScheduleKind
 from storage.repository import ItemRepository
+
+
+def _format_document_summary(doc: Document) -> str:
+    prefix = "☑" if doc.completed else "▤"
+    if doc.ref_dates:
+        dates_str = ", ".join(d.strftime("%b %d").replace(" 0", " ") for d in doc.ref_dates[:3])
+        when = f"Document • Linked: {dates_str}"
+    else:
+        when = "Document • Inbox"
+    if doc.completed:
+        when += " (Completed)"
+    line = f"{prefix}  {doc.display_title}\n    {when}"
+    if doc.preview_snippet:
+        snippet = doc.preview_snippet
+        if len(snippet) > 72:
+            snippet = snippet[:69] + "..."
+        line += f"  •  {snippet}"
+    return line
 
 
 def _format_item_summary(item: Item, use_24h: bool) -> str:
@@ -62,6 +80,7 @@ class SearchDialog(QDialog):
         self._repo = repository
         self._use_24h = use_24h
         self._selected_item: Item | None = None
+        self._selected_document: Document | None = None
 
         self.setWindowTitle("Quick Search")
         self.setModal(True)
@@ -72,7 +91,7 @@ class SearchDialog(QDialog):
         layout.setSpacing(10)
 
         self._query_input = QLineEdit(self)
-        self._query_input.setPlaceholderText("Search events, tasks, and notes…")
+        self._query_input.setPlaceholderText("Search events, tasks, notes, and documents…")
         self._query_input.setClearButtonEnabled(True)
         self._query_input.textChanged.connect(self._run_search)
         self._query_input.returnPressed.connect(self._accept_current)
@@ -100,6 +119,10 @@ class SearchDialog(QDialog):
     def selected_item(self) -> Item | None:
         return self._selected_item
 
+    @property
+    def selected_document(self) -> Document | None:
+        return self._selected_document
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self._query_input and event.type() == QEvent.Type.KeyPress:
             key_event = event
@@ -116,21 +139,28 @@ class SearchDialog(QDialog):
 
     def _run_search(self, query: str) -> None:
         matches = self._repo.search(query, limit=50)
+        doc_matches = self._repo.search_documents(query, limit=25)
         self._results_list.clear()
+
+        for doc in doc_matches:
+            list_item = QListWidgetItem(_format_document_summary(doc))
+            list_item.setData(Qt.ItemDataRole.UserRole, doc)
+            self._results_list.addItem(list_item)
 
         for item in matches:
             list_item = QListWidgetItem(_format_item_summary(item, self._use_24h))
             list_item.setData(Qt.ItemDataRole.UserRole, item)
             self._results_list.addItem(list_item)
 
-        if matches:
+        total = len(matches) + len(doc_matches)
+        if total:
             self._results_list.setCurrentRow(0)
             if query.strip():
-                self._status_label.setText(f"{len(matches)} matching item{'s' if len(matches) != 1 else ''}")
+                self._status_label.setText(f"{total} matching result{'s' if total != 1 else ''}")
             else:
-                self._status_label.setText(f"Recent & scheduled items ({len(matches)})")
+                self._status_label.setText(f"Recent items & documents ({total})")
         else:
-            self._status_label.setText("No matching events or tasks found.")
+            self._status_label.setText("No matching events, tasks, or documents found.")
 
     def _accept_current(self) -> None:
         current = self._results_list.currentItem()
@@ -138,8 +168,13 @@ class SearchDialog(QDialog):
             self._accept_list_item(current)
 
     def _accept_list_item(self, list_item: QListWidgetItem) -> None:
-        item = list_item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(item, Item):
-            self._selected_item = item
+        data = list_item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(data, Document):
+            self._selected_document = data
+            self._selected_item = None
+            self.accept()
+        elif isinstance(data, Item):
+            self._selected_item = data
+            self._selected_document = None
             self.accept()
 

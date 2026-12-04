@@ -5,9 +5,11 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 
 from PySide6.QtCore import QDate, QTime, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDateEdit,
     QDialog,
     QFormLayout,
@@ -23,8 +25,22 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.models import Item, ItemKind, ScheduleKind
+from core.models import CATEGORY_KEYS, CATEGORY_LABELS, Item, ItemKind, ScheduleKind
+from core.recurrence import WEEKDAY_CODES, parse_recurrence_rule
 from core.validation import ValidationError, validate_item
+from ui.styles import CATEGORY_COLORS_DARK
+
+
+def _color_dot_icon(hex_color: str, size: int = 10) -> QIcon:
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(hex_color))
+    p.drawEllipse(1, 1, size - 2, size - 2)
+    p.end()
+    return QIcon(pm)
 
 
 class ItemEditorDialog(QDialog):
@@ -52,7 +68,7 @@ class ItemEditorDialog(QDialog):
 
         self.setWindowTitle("Edit Item" if existing_item else "New Item")
         self.setModal(True)
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(590)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 18, 18, 18)
@@ -189,10 +205,91 @@ class ItemEditorDialog(QDialog):
         self._chips_label = QLabel("Duration:")
         form.addRow(self._chips_label, self._chips_widget)
 
-        # Completion checkbox (Tasks only)
+        # Category color selector chips
+        cat_layout = QHBoxLayout()
+        cat_layout.setContentsMargins(0, 0, 0, 0)
+        cat_layout.setSpacing(5)
+        self._category_group = QButtonGroup(self)
+        self._category_group.setExclusive(True)
+        self._category_buttons: dict[str, QPushButton] = {}
+        for key in CATEGORY_KEYS:
+            btn = QPushButton(CATEGORY_LABELS[key])
+            btn.setObjectName("docActionPill")
+            btn.setCheckable(True)
+            btn.setStyleSheet("padding: 4px 10px;")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            if key in CATEGORY_COLORS_DARK:
+                btn.setIcon(_color_dot_icon(CATEGORY_COLORS_DARK[key], 9))
+            btn.setMinimumWidth(btn.fontMetrics().horizontalAdvance(CATEGORY_LABELS[key]) + (36 if key else 22))
+            self._category_group.addButton(btn)
+            cat_layout.addWidget(btn)
+            self._category_buttons[key] = btn
+        cat_layout.addStretch(1)
+        cat_widget = QWidget()
+        cat_widget.setLayout(cat_layout)
+        form.addRow("Category:", cat_widget)
+
+        # Native Recurrence selector (scheduled events & tasks)
+        repeat_box = QVBoxLayout()
+        repeat_box.setContentsMargins(0, 0, 0, 0)
+        repeat_box.setSpacing(6)
+
+        repeat_top = QHBoxLayout()
+        repeat_top.setContentsMargins(0, 0, 0, 0)
+        repeat_top.setSpacing(8)
+        self._repeat_combo = QComboBox()
+        for code, label in (
+            ("", "Does not repeat"),
+            ("DAILY", "Daily"),
+            ("WEEKLY", "Weekly"),
+            ("MONTHLY", "Monthly"),
+            ("YEARLY", "Yearly"),
+        ):
+            self._repeat_combo.addItem(label, code)
+        repeat_top.addWidget(self._repeat_combo, 1)
+
+        self._until_check = QCheckBox("Until")
+        repeat_top.addWidget(self._until_check)
+
+        self._until_date_edit = QDateEdit()
+        self._until_date_edit.setCalendarPopup(True)
+        self._until_date_edit.setDisplayFormat("yyyy-MM-dd")
+        repeat_top.addWidget(self._until_date_edit)
+        repeat_box.addLayout(repeat_top)
+
+        self._weekday_row_widget = QWidget()
+        wd_row = QHBoxLayout(self._weekday_row_widget)
+        wd_row.setContentsMargins(0, 0, 0, 0)
+        wd_row.setSpacing(4)
+        self._weekday_btns: list[QPushButton] = []
+        for idx, letter in enumerate(("M", "T", "W", "T", "F", "S", "S")):
+            wbtn = QPushButton(letter)
+            wbtn.setObjectName("docActionPill")
+            wbtn.setCheckable(True)
+            wbtn.setFixedSize(32, 28)
+            wbtn.setStyleSheet("padding: 0px;")
+            wbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+            wd_row.addWidget(wbtn)
+            self._weekday_btns.append(wbtn)
+        wd_row.addStretch(1)
+        repeat_box.addWidget(self._weekday_row_widget)
+
+        self._repeat_widget = QWidget()
+        self._repeat_widget.setLayout(repeat_box)
+        self._repeat_label = QLabel("Repeat:")
+        form.addRow(self._repeat_label, self._repeat_widget)
+
+        # Completion checkbox (Tasks only) & Optional Countdown checkbox (Events only)
         self._completed_check = QCheckBox("Completed")
         self._completed_label = QLabel("Status:")
         form.addRow(self._completed_label, self._completed_check)
+
+        self._countdown_check = QCheckBox("Show live countdown")
+        self._countdown_check.setToolTip(
+            "Pin a live countdown in the Left Rail and show remaining time on calendar views"
+        )
+        self._countdown_label = QLabel("Countdown:")
+        form.addRow(self._countdown_label, self._countdown_check)
 
         # Notes
         self._notes_edit = QPlainTextEdit()
@@ -248,6 +345,8 @@ class ItemEditorDialog(QDialog):
         self._start_time_edit.timeChanged.connect(self._handle_start_time_changed)
         self._end_time_edit.timeChanged.connect(self._handle_end_time_changed)
         self._end_date_edit.dateChanged.connect(self._handle_end_time_changed)
+        self._repeat_combo.currentIndexChanged.connect(self._sync_field_states)
+        self._until_check.toggled.connect(self._sync_field_states)
 
         self._sync_field_states()
         self._title_edit.setFocus()
@@ -301,6 +400,22 @@ class ItemEditorDialog(QDialog):
             self._title_edit.setText(existing_item.title)
             self._notes_edit.setPlainText(existing_item.notes)
             self._completed_check.setChecked(existing_item.completed)
+            self._countdown_check.setChecked(existing_item.is_event and existing_item.show_countdown)
+            cat_btn = self._category_buttons.get(existing_item.category, self._category_buttons[""])
+            cat_btn.setChecked(True)
+            freq, wds = parse_recurrence_rule(existing_item.recurrence_rule)
+            r_idx = self._repeat_combo.findData(freq)
+            self._repeat_combo.setCurrentIndex(max(0, r_idx))
+            for i, wb in enumerate(self._weekday_btns):
+                wb.setChecked(i in wds)
+            if existing_item.recurrence_until is not None:
+                self._until_check.setChecked(True)
+                u = existing_item.recurrence_until
+                self._until_date_edit.setDate(QDate(u.year, u.month, u.day))
+            else:
+                self._until_check.setChecked(False)
+                u_def = base_date + timedelta(days=90)
+                self._until_date_edit.setDate(QDate(u_def.year, u_def.month, u_def.day))
 
             if existing_item.schedule_kind == ScheduleKind.TIMED and existing_item.local_start and existing_item.local_end:
                 self._timed_btn.setChecked(True)
@@ -342,6 +457,14 @@ class ItemEditorDialog(QDialog):
             st = time(default_hour, 0)
             et = time((default_hour + 1) % 24, 0)
             self._duration_minutes = 60
+            self._countdown_check.setChecked(False)
+            self._category_buttons[""].setChecked(True)
+            self._repeat_combo.setCurrentIndex(0)
+            for i, wb in enumerate(self._weekday_btns):
+                wb.setChecked(i == base_date.weekday())
+            self._until_check.setChecked(False)
+            u_def = base_date + timedelta(days=90)
+            self._until_date_edit.setDate(QDate(u_def.year, u_def.month, u_def.day))
 
         start_qdate = QDate(sd.year, sd.month, sd.day)
         end_qdate = QDate(ed.year, ed.month, ed.day)
@@ -387,8 +510,12 @@ class ItemEditorDialog(QDialog):
 
         self._completed_check.setVisible(not is_event)
         self._completed_label.setVisible(not is_event)
+        self._countdown_check.setVisible(is_event)
+        self._countdown_label.setVisible(is_event)
         if is_event:
             self._completed_check.setChecked(False)
+        else:
+            self._countdown_check.setChecked(False)
 
         is_unscheduled = self._unscheduled_btn.isChecked()
         is_all_day = self._all_day_btn.isChecked()
@@ -404,6 +531,14 @@ class ItemEditorDialog(QDialog):
         self._end_time_edit.setVisible(show_times)
         self._chips_label.setVisible(show_times)
         self._chips_widget.setVisible(show_times)
+
+        self._repeat_label.setVisible(show_dates)
+        self._repeat_widget.setVisible(show_dates)
+        freq = self._repeat_combo.currentData() or ""
+        has_repeat = show_dates and bool(freq)
+        self._until_check.setVisible(has_repeat)
+        self._until_date_edit.setVisible(has_repeat and self._until_check.isChecked())
+        self._weekday_row_widget.setVisible(show_dates and freq == "WEEKLY")
 
         self._error_banner.hide()
 
@@ -448,6 +583,25 @@ class ItemEditorDialog(QDialog):
             inclusive_end = date(ed_q.year(), ed_q.month(), ed_q.day())
             end_date = inclusive_end + timedelta(days=1)
 
+        selected_cat = ""
+        for k, btn in self._category_buttons.items():
+            if btn.isChecked():
+                selected_cat = k
+                break
+
+        recurrence_rule = ""
+        recurrence_until: date | None = None
+        if schedule_kind != ScheduleKind.NONE:
+            freq = self._repeat_combo.currentData() or ""
+            if freq == "WEEKLY":
+                chosen_codes = [WEEKDAY_CODES[i] for i, wb in enumerate(self._weekday_btns) if wb.isChecked()]
+                recurrence_rule = f"WEEKLY:{','.join(chosen_codes)}" if chosen_codes else "WEEKLY"
+            elif freq:
+                recurrence_rule = freq
+            if recurrence_rule and self._until_check.isChecked():
+                uq = self._until_date_edit.date()
+                recurrence_until = date(uq.year(), uq.month(), uq.day())
+
         candidate = Item(
             id=self._existing.id if self._existing else None,
             kind=kind,
@@ -459,6 +613,10 @@ class ItemEditorDialog(QDialog):
             local_end=local_end,
             start_date=start_date,
             end_date=end_date,
+            category=selected_cat,
+            recurrence_rule=recurrence_rule,
+            recurrence_until=recurrence_until,
+            show_countdown=self._countdown_check.isChecked() if kind == ItemKind.EVENT else False,
             created_at=self._existing.created_at if self._existing else "",
             updated_at=self._existing.updated_at if self._existing else "",
         )

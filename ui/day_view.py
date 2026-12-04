@@ -9,11 +9,13 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QContextMenuEvent, QFont, QFontMetrics, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
-from core.calendar_logic import TimedSegment, split_timed_item_for_week
-from core.models import Item
-from ui.styles import LIGHT_THEME, ThemePalette
+from core.calendar_logic import TimedSegment, format_event_countdown, split_timed_item_for_week
+from core.models import Document, Item
+from ui.styles import LIGHT_THEME, ThemePalette, category_color
 from ui.week_view import (
+    _build_document_tooltip,
     _build_item_tooltip,
+    _draw_document_icon,
     _draw_task_checkbox,
     _format_minutes,
     _format_segment_time,
@@ -40,6 +42,13 @@ class _DayRowHit:
     item: Item
     rect: QRectF
     checkbox_rect: QRectF | None
+
+
+@dataclass(slots=True)
+class _DayDocHit:
+    doc: Document
+    rect: QRectF
+    checkbox_rect: QRectF
 
 
 def _relative_day_badge(target: date, today: date) -> str | None:
@@ -134,7 +143,6 @@ class DayHeaderBanner(QWidget):
                 badge_text,
             )
 
-        # Quiet right-aligned summary text (no noisy boxed pills)
         summary_parts: list[str] = []
         if self._total_items == 0:
             summary_parts.append("No items")
@@ -162,7 +170,11 @@ class DayFocusCanvasWidget(QWidget):
     item_activated = Signal(object)
     item_context_menu_requested = Signal(object, object)  # (Item, QPoint)
     task_toggled = Signal(int, bool)
+    task_occurrence_toggled = Signal(int, bool, object)  # (item_id, completed, occurrence_date)
     add_requested = Signal(object, int)  # (date, default_hour)
+    document_activated = Signal(int, object)  # (doc_id, ref_date)
+    document_context_menu_requested = Signal(object, object, object)  # (Document, ref_date, QPoint)
+    document_toggled = Signal(int, bool)  # (doc_id, completed)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -170,8 +182,11 @@ class DayFocusCanvasWidget(QWidget):
         self._now: datetime = datetime.now()
         self._all_day_items: list[Item] = []
         self._timed_segments: list[TimedSegment] = []
+        self._documents: list[Document] = []
         self._hits: list[_DayRowHit] = []
+        self._doc_hits: list[_DayDocHit] = []
         self._hovered_hit_idx: int = -1
+        self._hovered_doc_idx: int = -1
         self._add_btn_rect: QRectF | None = None
         self._add_btn_hovered: bool = False
         self._palette: ThemePalette = LIGHT_THEME
@@ -187,14 +202,17 @@ class DayFocusCanvasWidget(QWidget):
         timed_segments: list[TimedSegment],
         palette: ThemePalette,
         use_24h: bool,
+        documents: list[Document] | None = None,
     ) -> None:
         self._target_date = target_date
         self._now = now
         self._all_day_items = all_day_items
         self._timed_segments = timed_segments
+        self._documents = list(documents) if documents else []
         self._palette = palette
         self._use_24h = use_24h
         self._hovered_hit_idx = -1
+        self._hovered_doc_idx = -1
         self._recompute_min_height()
         self.update()
 
@@ -209,8 +227,16 @@ class DayFocusCanvasWidget(QWidget):
     def _timed_h(self, item: Item) -> float:
         return TIMED_NOTES_H if item.notes else TIMED_BASE_H
 
+    def _doc_h(self, doc: Document) -> float:
+        return ALL_DAY_NOTES_H if doc.preview_snippet else ALL_DAY_BASE_H
+
     def _recompute_min_height(self) -> None:
         h = CONTENT_TOP_PAD + CONTENT_BOTTOM_PAD + ADD_BTN_HEIGHT + 16.0
+        if self._documents:
+            h += SECTION_LABEL_HEIGHT + 8.0
+            for doc in self._documents:
+                h += self._doc_h(doc) + 6.0
+            h += 14.0
         if self._all_day_items:
             h += SECTION_LABEL_HEIGHT + 8.0
             for item in self._all_day_items:
@@ -227,7 +253,7 @@ class DayFocusCanvasWidget(QWidget):
         else:
             if is_today:
                 h += NOW_BAND_HEIGHT + 6.0
-            if not self._all_day_items:
+            if not self._all_day_items and not self._documents:
                 h += 96.0
 
         self.setMinimumHeight(int(max(260.0, h)))
@@ -247,9 +273,24 @@ class DayFocusCanvasWidget(QWidget):
         idx = self._hit_index_at(pos)
         return self._hits[idx] if idx >= 0 else None
 
+    def _doc_hit_index_at(self, pos: QPointF) -> int:
+        for idx in range(len(self._doc_hits) - 1, -1, -1):
+            if self._doc_hits[idx].rect.contains(pos):
+                return idx
+        return -1
+
+    def _doc_hit_at(self, pos: QPointF) -> _DayDocHit | None:
+        idx = self._doc_hit_index_at(pos)
+        return self._doc_hits[idx] if idx >= 0 else None
+
     def event(self, ev: QEvent) -> bool:
         if ev.type() == QEvent.Type.ToolTip:
-            hit = self._hit_at(QPointF(ev.pos()))
+            pos = QPointF(ev.pos())
+            dhit = self._doc_hit_at(pos)
+            if dhit is not None:
+                QToolTip.showText(ev.globalPos(), _build_document_tooltip(dhit.doc, self._target_date), self)
+                return True
+            hit = self._hit_at(pos)
             if hit is not None:
                 QToolTip.showText(ev.globalPos(), _build_item_tooltip(hit.item, self._use_24h), self)
             else:
@@ -258,7 +299,13 @@ class DayFocusCanvasWidget(QWidget):
         return super().event(ev)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        hit = self._hit_at(QPointF(event.pos()))
+        pos = QPointF(event.pos())
+        dhit = self._doc_hit_at(pos)
+        if dhit is not None:
+            self.document_context_menu_requested.emit(dhit.doc, self._target_date, event.globalPos())
+            event.accept()
+            return
+        hit = self._hit_at(pos)
         if hit is not None:
             self.item_context_menu_requested.emit(hit.item, event.globalPos())
             event.accept()
@@ -266,33 +313,51 @@ class DayFocusCanvasWidget(QWidget):
         super().contextMenuEvent(event)
 
     def leaveEvent(self, event) -> None:
-        if self._hovered_hit_idx != -1 or self._add_btn_hovered:
+        if self._hovered_hit_idx != -1 or self._hovered_doc_idx != -1 or self._add_btn_hovered:
             self._hovered_hit_idx = -1
+            self._hovered_doc_idx = -1
             self._add_btn_hovered = False
             self.update()
         super().leaveEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
-        hit_idx = self._hit_index_at(pos)
+        doc_idx = self._doc_hit_index_at(pos)
+        hit_idx = -1 if doc_idx != -1 else self._hit_index_at(pos)
         add_hover = (
-            hit_idx == -1
+            doc_idx == -1
+            and hit_idx == -1
             and self._add_btn_rect is not None
             and self._add_btn_rect.contains(pos)
         )
-        if hit_idx != self._hovered_hit_idx or add_hover != self._add_btn_hovered:
+        if (
+            hit_idx != self._hovered_hit_idx
+            or doc_idx != self._hovered_doc_idx
+            or add_hover != self._add_btn_hovered
+        ):
             self._hovered_hit_idx = hit_idx
+            self._hovered_doc_idx = doc_idx
             self._add_btn_hovered = add_hover
             self.update()
 
         self.setCursor(
-            Qt.CursorShape.PointingHandCursor if (hit_idx != -1 or add_hover) else Qt.CursorShape.ArrowCursor
+            Qt.CursorShape.PointingHandCursor
+            if (doc_idx != -1 or hit_idx != -1 or add_hover)
+            else Qt.CursorShape.ArrowCursor
         )
         super().mouseMoveEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
+            dhit = self._doc_hit_at(pos)
+            if dhit is not None and dhit.doc.id is not None:
+                if dhit.checkbox_rect.adjusted(-4, -4, 4, 4).contains(pos):
+                    self.document_toggled.emit(dhit.doc.id, not dhit.doc.completed)
+                else:
+                    self.document_activated.emit(dhit.doc.id, self._target_date)
+                return
+
             hit = self._hit_at(pos)
             if hit is not None:
                 if (
@@ -300,7 +365,12 @@ class DayFocusCanvasWidget(QWidget):
                     and hit.checkbox_rect.adjusted(-4, -4, 4, 4).contains(pos)
                     and hit.item.id is not None
                 ):
-                    self.task_toggled.emit(hit.item.id, not hit.item.completed)
+                    if hit.item.occurrence_date is not None:
+                        self.task_occurrence_toggled.emit(
+                            hit.item.id, not hit.item.completed, hit.item.occurrence_date
+                        )
+                    else:
+                        self.task_toggled.emit(hit.item.id, not hit.item.completed)
                 else:
                     self.item_activated.emit(hit.item)
                 return
@@ -313,8 +383,10 @@ class DayFocusCanvasWidget(QWidget):
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
-            if self._hit_at(pos) is None and (
-                self._add_btn_rect is None or not self._add_btn_rect.contains(pos)
+            if (
+                self._doc_hit_at(pos) is None
+                and self._hit_at(pos) is None
+                and (self._add_btn_rect is None or not self._add_btn_rect.contains(pos))
             ):
                 self.add_requested.emit(self._target_date, self._default_hour())
                 return
@@ -361,6 +433,7 @@ class DayFocusCanvasWidget(QWidget):
 
         content_w = min(CONTENT_MAX_WIDTH, max(280.0, self.width() - CONTENT_PAD_X * 2))
         left_x = max(CONTENT_PAD_X, (self.width() - content_w) / 2.0)
+        time_col_w = TIME_COL_WIDTH
         y = CONTENT_TOP_PAD
 
         section_font = QFont(self.font())
@@ -380,6 +453,84 @@ class DayFocusCanvasWidget(QWidget):
 
         hair_pen = QPen(QColor(p.grid_hour_line), 1)
         self._hits = []
+        self._doc_hits = []
+
+        # --- Referenced Documents ---
+        if self._documents:
+            painter.setFont(section_font)
+            painter.setPen(QColor(p.text_muted))
+            painter.drawText(
+                QRectF(left_x + 8.0, y, content_w, SECTION_LABEL_HEIGHT),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                "DOCUMENTS",
+            )
+            y += SECTION_LABEL_HEIGHT + 6.0
+
+            for doc in self._documents:
+                rh = self._doc_h(doc)
+                rect = QRectF(left_x, y, content_w, rh)
+                doc_idx = len(self._doc_hits)
+                is_hovered = doc_idx == self._hovered_doc_idx
+
+                accent = QColor(p.text_muted if doc.completed else p.now_line)
+                bg = QColor(accent)
+                bg.setAlpha(42 if is_hovered else (18 if doc.completed else 26))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(bg)
+                painter.drawRoundedRect(rect, 6.0, 6.0)
+                painter.setBrush(accent)
+                painter.drawRoundedRect(QRectF(rect.left(), rect.top(), 3.0, rect.height()), 1.5, 1.5)
+
+                inner_left = rect.left() + 14.0
+                inner_right = rect.right() - 12.0
+                cb_y = rect.top() + (11.0 if doc.preview_snippet else (rh - CHECKBOX_SIZE) / 2.0)
+                cb_rect = QRectF(inner_left, cb_y, CHECKBOX_SIZE, CHECKBOX_SIZE)
+                _draw_task_checkbox(painter, cb_rect, doc.completed, p)
+
+                icon_rect = QRectF(cb_rect.right() + 9.0, cb_y + 1.0, 10.5, 12.0)
+                _draw_document_icon(painter, icon_rect, accent)
+                title_left = icon_rect.right() + 8.0
+
+                top_row_y = rect.top() + (8.0 if doc.preview_snippet else (rh - 22.0) / 2.0)
+                badge_lbl = "Completed" if doc.completed else "Open Document →"
+                painter.setFont(time_font)
+                badge_w = QFontMetrics(time_font).horizontalAdvance(badge_lbl)
+                painter.setPen(accent if not doc.completed else QColor(p.text_muted))
+                painter.drawText(
+                    QRectF(inner_right - badge_w, top_row_y, badge_w, 22.0),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    badge_lbl,
+                )
+
+                df = QFont(title_font)
+                df.setStrikeOut(doc.completed)
+                painter.setFont(df)
+                painter.setPen(QColor(p.completed_text if doc.completed else p.text_primary))
+                t_avail = max(20.0, inner_right - badge_w - 14.0 - title_left)
+                elided_t = QFontMetrics(df).elidedText(doc.display_title, Qt.TextElideMode.ElideRight, int(t_avail))
+                painter.drawText(
+                    QRectF(title_left, top_row_y, t_avail, 22.0),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    elided_t,
+                )
+
+                if doc.preview_snippet:
+                    painter.setFont(notes_font)
+                    painter.setPen(QColor(p.text_muted if doc.completed else p.text_secondary))
+                    n_avail = max(20.0, inner_right - title_left)
+                    elided_n = QFontMetrics(notes_font).elidedText(
+                        doc.preview_snippet, Qt.TextElideMode.ElideRight, int(n_avail)
+                    )
+                    painter.drawText(
+                        QRectF(title_left, rect.top() + 32.0, n_avail, 20.0),
+                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                        elided_n,
+                    )
+
+                self._doc_hits.append(_DayDocHit(doc=doc, rect=rect, checkbox_rect=cb_rect))
+                y += rh + 6.0
+
+            y += 12.0
 
         # --- All-day ribbons ---
         if self._all_day_items:
@@ -398,8 +549,11 @@ class DayFocusCanvasWidget(QWidget):
                 hit_idx = len(self._hits)
                 is_hovered = hit_idx == self._hovered_hit_idx
 
+                cat_hex = category_color(item.category, p)
                 stripe = QColor(
-                    p.event_stripe if item.is_event else (p.text_muted if item.completed else p.task_stripe)
+                    (cat_hex or p.event_stripe)
+                    if item.is_event
+                    else (p.text_muted if item.completed else (cat_hex or p.task_stripe))
                 )
                 bg = QColor(stripe)
                 bg.setAlpha(44 if is_hovered else (20 if item.completed else 30))
@@ -417,10 +571,15 @@ class DayFocusCanvasWidget(QWidget):
                 if item.is_task:
                     cb_y = rect.top() + (11.0 if item.notes else (rh - CHECKBOX_SIZE) / 2.0)
                     checkbox_rect = QRectF(inner_left, cb_y, CHECKBOX_SIZE, CHECKBOX_SIZE)
-                    _draw_task_checkbox(painter, checkbox_rect, item.completed, p)
+                    _draw_task_checkbox(painter, checkbox_rect, item.completed, p, accent_color=cat_hex)
                     title_left = checkbox_rect.right() + 9.0
 
                 span_lbl = _format_all_day_span_label(item)
+                if item.is_recurring:
+                    span_lbl = f"{span_lbl} ↻"
+                cd_lbl = format_event_countdown(item, self._now)
+                if cd_lbl:
+                    span_lbl = f"{cd_lbl}  •  {span_lbl}"
                 painter.setFont(time_font)
                 span_w = QFontMetrics(time_font).horizontalAdvance(span_lbl)
                 painter.setPen(QColor(p.text_muted))
@@ -497,28 +656,34 @@ class DayFocusCanvasWidget(QWidget):
                     painter.setBrush(QColor(p.hover_tint))
                     painter.drawRoundedRect(rect, 7.0, 7.0)
 
-                # Left column: tabular time range
+                # Left column: tabular time range (+ optional countdown)
                 time_text = _format_segment_time(seg, self._use_24h)
+                if item.is_recurring:
+                    time_text = f"{time_text} ↻"
+                cd_lbl = format_event_countdown(item, self._now)
+                if cd_lbl:
+                    time_text = f"{time_text} · {cd_lbl}"
                 painter.setFont(time_font)
                 painter.setPen(QColor(p.completed_text if item.completed else p.text_secondary))
                 painter.drawText(
-                    QRectF(left_x + 10.0, y + 12.0, TIME_COL_WIDTH - 16.0, 22.0),
+                    QRectF(left_x + 10.0, y + 12.0, time_col_w - 14.0, 22.0),
                     Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                     time_text,
                 )
 
                 # Right column: indicator dot/checkbox + title + inline notes
-                body_x = left_x + TIME_COL_WIDTH
+                body_x = left_x + time_col_w
                 body_right = left_x + content_w - 12.0
                 checkbox_rect = None
+                cat_hex = category_color(item.category, p)
 
                 if item.is_task:
                     checkbox_rect = QRectF(body_x, y + 16.0, CHECKBOX_SIZE, CHECKBOX_SIZE)
-                    _draw_task_checkbox(painter, checkbox_rect, item.completed, p)
+                    _draw_task_checkbox(painter, checkbox_rect, item.completed, p, accent_color=cat_hex)
                     text_x = checkbox_rect.right() + 10.0
                 else:
                     painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QColor(p.event_stripe))
+                    painter.setBrush(QColor(cat_hex or p.event_stripe))
                     painter.drawEllipse(QPointF(body_x + 6.0, y + 23.0), 3.6, 3.6)
                     text_x = body_x + 20.0
 
@@ -558,7 +723,7 @@ class DayFocusCanvasWidget(QWidget):
                 self._draw_now_indicator(painter, left_x, content_w, y, now_minute)
                 y += NOW_BAND_HEIGHT + 8.0
 
-            if not self._all_day_items:
+            if not self._all_day_items and not self._documents:
                 painter.setFont(title_font)
                 painter.setPen(QColor(p.text_muted))
                 painter.drawText(
@@ -586,12 +751,16 @@ class DayFocusCanvasWidget(QWidget):
 
 
 class DayFocusView(QFrame):
-    """Composite editorial 1-day Focus view combining header banner and scrollable rows."""
+    """Original editorial 1-day Focus view combining header banner and scrollable agenda rows."""
 
     item_activated = Signal(object)
     item_context_menu_requested = Signal(object, object)  # (Item, QPoint)
     task_toggled = Signal(int, bool)
+    task_occurrence_toggled = Signal(int, bool, object)  # (item_id, completed, occurrence_date)
     timed_slot_requested = Signal(object, int)  # (date, hour)
+    document_activated = Signal(int, object)  # (doc_id, ref_date)
+    document_context_menu_requested = Signal(object, object, object)  # (Document, ref_date, QPoint)
+    document_toggled = Signal(int, bool)  # (doc_id, completed)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -615,7 +784,11 @@ class DayFocusView(QFrame):
         self._canvas.item_activated.connect(self.item_activated.emit)
         self._canvas.item_context_menu_requested.connect(self.item_context_menu_requested.emit)
         self._canvas.task_toggled.connect(self.task_toggled.emit)
+        self._canvas.task_occurrence_toggled.connect(self.task_occurrence_toggled.emit)
         self._canvas.add_requested.connect(self.timed_slot_requested.emit)
+        self._canvas.document_activated.connect(self.document_activated.emit)
+        self._canvas.document_context_menu_requested.connect(self.document_context_menu_requested.emit)
+        self._canvas.document_toggled.connect(self.document_toggled.emit)
 
     def set_day_data(
         self,
@@ -625,6 +798,8 @@ class DayFocusView(QFrame):
         all_day_items: list[Item],
         palette: ThemePalette,
         use_24h: bool,
+        *,
+        documents: list[Document] | None = None,
     ) -> None:
         segments: list[TimedSegment] = []
         for item in timed_items:
@@ -667,6 +842,7 @@ class DayFocusView(QFrame):
             timed_segments=segments,
             palette=palette,
             use_24h=use_24h,
+            documents=documents,
         )
 
     def update_clock(self, now: datetime) -> None:

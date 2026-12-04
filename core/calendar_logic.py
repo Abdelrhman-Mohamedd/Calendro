@@ -89,6 +89,40 @@ def week_bounds(week_start: date) -> tuple[datetime, datetime, date, date]:
     )
 
 
+def format_event_countdown(item: Item, now: datetime) -> str:
+    """Return a concise live countdown label for an Event ('Now', 'Today', '42m', '3h 15m', '1d 4h', '12d', or '')."""
+    if not item.is_event or not item.show_countdown:
+        return ""
+    today = now.date()
+    if item.schedule_kind == ScheduleKind.ALL_DAY and item.start_date and item.end_date:
+        if item.start_date <= today < item.end_date:
+            return "Today"
+        diff_days = (item.start_date - today).days
+        if diff_days == 1:
+            return "1d"
+        if diff_days > 1:
+            return f"{diff_days}d"
+        return ""
+    if item.schedule_kind == ScheduleKind.TIMED and item.local_start and item.local_end:
+        if item.local_start <= now < item.local_end:
+            return "Now"
+        if now >= item.local_end:
+            return ""
+        total_mins = int((item.local_start - now).total_seconds() // 60)
+        if total_mins <= 0:
+            return "<1m"
+        days, rem_mins = divmod(total_mins, MINUTES_PER_DAY)
+        hours, mins = divmod(rem_mins, 60)
+        if days >= 2:
+            return f"{days}d"
+        if days == 1:
+            return f"1d {hours}h" if hours > 0 else "1d"
+        if hours >= 1:
+            return f"{hours}h {mins}m" if mins > 0 else f"{hours}h"
+        return f"{mins}m"
+    return ""
+
+
 def current_time_position(now: datetime, week_start: date) -> tuple[int, int] | None:
     """Return (day_index, minute_of_day) if `now` falls inside the displayed week."""
     day_index = (now.date() - week_start).days

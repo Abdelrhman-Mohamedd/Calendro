@@ -26,13 +26,15 @@ from core.calendar_logic import (
     AllDaySpan,
     TimedSegment,
     current_time_position,
+    format_event_countdown,
     layout_week_all_day_items,
     split_timed_item_for_week,
     week_dates,
 )
-from core.models import Item
-from ui.styles import LIGHT_THEME, ThemePalette
-from ui.task_sidebar import MIME_ITEM_ID
+from core.models import CATEGORY_LABELS, Document, Item
+from core.recurrence import format_recurrence_summary
+from ui.styles import LIGHT_THEME, ThemePalette, category_color
+from ui.task_sidebar import MIME_DOC_ID, MIME_DOC_REF, MIME_ITEM_ID
 
 HEADER_HEIGHT = 60
 ALL_DAY_ROW_HEIGHT = 23
@@ -104,6 +106,11 @@ def _build_item_tooltip(item: Item, use_24h: bool) -> str:
             lines.append(
                 f"All day • {item.start_date.strftime('%b %d')} – {inclusive_end.strftime('%b %d, %Y')}"
             )
+    if item.category and item.category in CATEGORY_LABELS:
+        lines.append(f"Category: {CATEGORY_LABELS[item.category]}")
+    rec_lbl = format_recurrence_summary(item.recurrence_rule, item.recurrence_until)
+    if rec_lbl:
+        lines.append(f"Repeats: {rec_lbl}")
     if item.notes:
         preview = item.notes if len(item.notes) <= 160 else item.notes[:157] + "..."
         lines.append(preview)
@@ -115,14 +122,17 @@ def _draw_task_checkbox(
     rect: QRectF,
     checked: bool,
     palette: ThemePalette,
+    *,
+    accent_color: str | None = None,
 ) -> None:
     """Draw a crisp circular checkbox consistent across Calendar and Inbox."""
     painter.save()
     center = rect.center()
     radius = min(rect.width(), rect.height()) / 2.0
+    ring_color = accent_color or palette.task_stripe
     if checked:
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(palette.task_stripe))
+        painter.setBrush(QColor(ring_color))
         painter.drawEllipse(center, radius, radius)
         tick_color = "#0F1012" if palette.name == "dark" else "#FFFFFF"
         check_pen = QPen(QColor(tick_color), 1.55)
@@ -138,9 +148,59 @@ def _draw_task_checkbox(
             QPointF(center.x() + radius * 0.46, center.y() - radius * 0.34),
         )
     else:
-        painter.setPen(QPen(QColor(palette.task_stripe), 1.35))
+        painter.setPen(QPen(QColor(ring_color), 1.35))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(center, radius, radius)
+    painter.restore()
+
+
+@dataclass(slots=True)
+class _DocCardHit:
+    doc: Document
+    ref_date: date
+    rect: QRectF
+    checkbox_rect: QRectF
+
+
+def _build_document_tooltip(doc: Document, ref_date: date | None = None) -> str:
+    status = "Completed Document" if doc.completed else "Inbox Document Reference"
+    lines = [doc.display_title, status]
+    if ref_date is not None:
+        lines.append(f"Linked to {ref_date.strftime('%a, %b %d, %Y')}")
+    if doc.preview_snippet:
+        preview = doc.preview_snippet
+        if len(preview) > 150:
+            preview = preview[:147] + "..."
+        lines.append(preview)
+    lines.append("Click to open Document • Drag to move reference • Check off when done")
+    return "\n".join(lines)
+
+
+def _draw_document_icon(painter: QPainter, rect: QRectF, color: QColor) -> None:
+    """Draw a crisp tiny folded-page vector icon for Daily Document calendar entries."""
+    painter.save()
+    pen = QPen(color, 1.2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    l, t, r, b = rect.left(), rect.top(), rect.right(), rect.bottom()
+    fold = max(2.4, rect.width() * 0.34)
+    # Page outline with top-right folded corner
+    painter.drawLine(QPointF(l, t), QPointF(r - fold, t))
+    painter.drawLine(QPointF(r - fold, t), QPointF(r, t + fold))
+    painter.drawLine(QPointF(r, t + fold), QPointF(r, b))
+    painter.drawLine(QPointF(r, b), QPointF(l, b))
+    painter.drawLine(QPointF(l, b), QPointF(l, t))
+    # Tiny inner text lines
+    if rect.height() >= 9.0:
+        inner_l = l + 2.1
+        inner_r = r - 2.1
+        y1 = t + rect.height() * 0.56
+        y2 = t + rect.height() * 0.78
+        painter.drawLine(QPointF(inner_l, y1), QPointF(inner_r, y1))
+        painter.drawLine(QPointF(inner_l, y2), QPointF(inner_l + (inner_r - inner_l) * 0.65, y2))
     painter.restore()
 
 
@@ -321,6 +381,7 @@ class AllDayCanvasWidget(QWidget):
     item_activated = Signal(object)
     item_context_menu_requested = Signal(object, object)  # (Item, QPoint)
     task_toggled = Signal(int, bool)
+    task_occurrence_toggled = Signal(int, bool, object)  # (item_id, completed, occurrence_date)
     day_double_clicked = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -411,7 +472,12 @@ class AllDayCanvasWidget(QWidget):
                     and card.checkbox_rect.adjusted(-3, -3, 3, 3).contains(pos)
                     and card.item.id is not None
                 ):
-                    self.task_toggled.emit(card.item.id, not card.item.completed)
+                    if card.item.occurrence_date is not None:
+                        self.task_occurrence_toggled.emit(
+                            card.item.id, not card.item.completed, card.item.occurrence_date
+                        )
+                    else:
+                        self.task_toggled.emit(card.item.id, not card.item.completed)
                 else:
                     self.item_activated.emit(card.item)
                 return
@@ -456,14 +522,15 @@ class AllDayCanvasWidget(QWidget):
             rect = QRectF(left, top, max(18.0, right - left), height)
 
             is_hovered = item.id is not None and item.id == self._hovered_id
+            cat_hex = category_color(item.category, p)
             if item.is_event:
-                stripe = QColor(p.event_stripe)
+                stripe = QColor(cat_hex or p.event_stripe)
                 fg = QColor(p.text_primary)
             elif item.completed:
                 stripe = QColor(p.text_muted)
                 fg = QColor(p.completed_text)
             else:
-                stripe = QColor(p.task_stripe)
+                stripe = QColor(cat_hex or p.task_stripe)
                 fg = QColor(p.text_primary)
 
             ribbon_bg = QColor(stripe)
@@ -483,7 +550,7 @@ class AllDayCanvasWidget(QWidget):
             if item.is_task:
                 cb_y = rect.top() + (rect.height() - CHECKBOX_SIZE) / 2.0
                 checkbox_rect = QRectF(rect.left() + 6.0, cb_y, CHECKBOX_SIZE, CHECKBOX_SIZE)
-                _draw_task_checkbox(painter, checkbox_rect, item.completed, p)
+                _draw_task_checkbox(painter, checkbox_rect, item.completed, p, accent_color=cat_hex)
                 text_left = checkbox_rect.right() + 5.0
 
             if item.notes and rect.width() >= 64.0:
@@ -496,7 +563,10 @@ class AllDayCanvasWidget(QWidget):
                 _draw_notes_icon(painter, icon_rect, fg)
                 text_right = icon_rect.left() - 5.0
 
-            label = item.title
+            label = f"↻ {item.title}" if item.is_recurring else item.title
+            cd_lbl = format_event_countdown(item, datetime.combine(self._today, datetime.now().time()))
+            if cd_lbl:
+                label = f"{label}  •  {cd_lbl}"
             if span.continues_before:
                 label = f"← {label}"
             if span.continues_after:
@@ -522,22 +592,32 @@ class DailyAgendaCanvasWidget(QWidget):
     item_context_menu_requested = Signal(object, object)  # (Item, QPoint)
     item_dropped_on_date = Signal(int, object)  # (item_id, date)
     task_toggled = Signal(int, bool)
+    task_occurrence_toggled = Signal(int, bool, object)  # (item_id, completed, occurrence_date)
     slot_double_clicked = Signal(object, int)  # (date, default_hour)
+    document_activated = Signal(int, object)  # (doc_id, ref_date)
+    document_context_menu_requested = Signal(object, object, object)  # (Document, ref_date, QPoint)
+    document_toggled = Signal(int, bool)  # (doc_id, completed)
+    document_dropped_on_date = Signal(int, object)  # (doc_id, target_date)
+    document_ref_moved = Signal(int, object, object)  # (doc_id, from_date, to_date)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._week_start: date = date.today()
         self._now: datetime = datetime.now()
         self._segments_by_day: dict[int, list[TimedSegment]] = {d: [] for d in range(7)}
+        self._docs_by_day: dict[int, list[Document]] = {d: [] for d in range(7)}
         self._cards: list[_PaintedCard] = []
+        self._doc_hits: list[_DocCardHit] = []
         self._palette: ThemePalette = LIGHT_THEME
         self._use_24h: bool = True
         self._hovered_col: int = -1
         self._hovered_add_col: int = -1
         self._hovered_card_idx: int = -1
+        self._hovered_doc_idx: int = -1
         self._drop_col: int = -1
         self._drag_start_pos: QPointF | None = None
         self._pressed_item: Item | None = None
+        self._pressed_doc_hit: _DocCardHit | None = None
         self._add_btn_rects: dict[int, QRectF] = {}
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
@@ -550,13 +630,16 @@ class DailyAgendaCanvasWidget(QWidget):
         segments_by_day: dict[int, list[TimedSegment]],
         palette: ThemePalette,
         use_24h: bool,
+        docs_by_day: dict[int, list[Document]] | None = None,
     ) -> None:
         self._week_start = week_start
         self._now = now
         self._segments_by_day = segments_by_day
+        self._docs_by_day = docs_by_day if docs_by_day is not None else {d: [] for d in range(7)}
         self._palette = palette
         self._use_24h = use_24h
         self._hovered_card_idx = -1
+        self._hovered_doc_idx = -1
         self._recompute_min_height()
         self.update()
 
@@ -568,6 +651,9 @@ class DailyAgendaCanvasWidget(QWidget):
     def _row_height(self, item: Item) -> float:
         return ROW_NOTES_HEIGHT if item.notes else ROW_BASE_HEIGHT
 
+    def _doc_height(self, doc: Document) -> float:
+        return ROW_NOTES_HEIGHT if doc.preview_snippet else ROW_BASE_HEIGHT
+
     def _recompute_min_height(self) -> None:
         now_pos = current_time_position(self._now, self._week_start)
         today_col = now_pos[0] if now_pos is not None else -1
@@ -576,6 +662,8 @@ class DailyAgendaCanvasWidget(QWidget):
         for day_idx in range(7):
             segs = self._segments_by_day.get(day_idx, ())
             h = COL_TOP_PAD + ADD_BTN_HEIGHT + COL_BOTTOM_PAD
+            for doc in self._docs_by_day.get(day_idx, ()):
+                h += self._doc_height(doc) + ROW_GAP
             for seg in segs:
                 h += self._row_height(seg.item) + ROW_GAP
             if day_idx == today_col:
@@ -599,6 +687,16 @@ class DailyAgendaCanvasWidget(QWidget):
         idx = self._card_index_at(pos)
         return self._cards[idx] if idx >= 0 else None
 
+    def _doc_hit_index_at(self, pos: QPointF) -> int:
+        for idx in range(len(self._doc_hits) - 1, -1, -1):
+            if self._doc_hits[idx].rect.contains(pos):
+                return idx
+        return -1
+
+    def _doc_hit_at(self, pos: QPointF) -> _DocCardHit | None:
+        idx = self._doc_hit_index_at(pos)
+        return self._doc_hits[idx] if idx >= 0 else None
+
     def _add_button_at(self, pos: QPointF) -> int | None:
         for col, rect in self._add_btn_rects.items():
             if rect.contains(pos):
@@ -607,7 +705,12 @@ class DailyAgendaCanvasWidget(QWidget):
 
     def event(self, ev: QEvent) -> bool:
         if ev.type() == QEvent.Type.ToolTip:
-            card = self._card_at(QPointF(ev.pos()))
+            pos = QPointF(ev.pos())
+            doc_hit = self._doc_hit_at(pos)
+            if doc_hit is not None:
+                QToolTip.showText(ev.globalPos(), _build_document_tooltip(doc_hit.doc, doc_hit.ref_date), self)
+                return True
+            card = self._card_at(pos)
             if card is not None:
                 QToolTip.showText(ev.globalPos(), _build_item_tooltip(card.item, self._use_24h), self)
             else:
@@ -616,7 +719,13 @@ class DailyAgendaCanvasWidget(QWidget):
         return super().event(ev)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        card = self._card_at(QPointF(event.pos()))
+        pos = QPointF(event.pos())
+        doc_hit = self._doc_hit_at(pos)
+        if doc_hit is not None:
+            self.document_context_menu_requested.emit(doc_hit.doc, doc_hit.ref_date, event.globalPos())
+            event.accept()
+            return
+        card = self._card_at(pos)
         if card is not None:
             self.item_context_menu_requested.emit(card.item, event.globalPos())
             event.accept()
@@ -624,15 +733,39 @@ class DailyAgendaCanvasWidget(QWidget):
         super().contextMenuEvent(event)
 
     def leaveEvent(self, event) -> None:
-        if self._hovered_col != -1 or self._hovered_add_col != -1 or self._hovered_card_idx != -1:
+        if (
+            self._hovered_col != -1
+            or self._hovered_add_col != -1
+            or self._hovered_card_idx != -1
+            or self._hovered_doc_idx != -1
+        ):
             self._hovered_col = -1
             self._hovered_add_col = -1
             self._hovered_card_idx = -1
+            self._hovered_doc_idx = -1
             self.update()
         super().leaveEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
+
+        if (
+            self._drag_start_pos is not None
+            and self._pressed_doc_hit is not None
+            and self._pressed_doc_hit.doc.id is not None
+            and (event.buttons() & Qt.MouseButton.LeftButton)
+        ):
+            if (pos - self._drag_start_pos).manhattanLength() >= QApplication.startDragDistance():
+                dhit = self._pressed_doc_hit
+                self._pressed_doc_hit = None
+                self._drag_start_pos = None
+                drag = QDrag(self)
+                mime = QMimeData()
+                payload = f"{dhit.doc.id}:{dhit.ref_date.isoformat()}".encode("utf-8")
+                mime.setData(MIME_DOC_REF, payload)
+                drag.setMimeData(mime)
+                drag.exec(Qt.DropAction.MoveAction)
+                return
 
         if (
             self._drag_start_pos is not None
@@ -653,21 +786,24 @@ class DailyAgendaCanvasWidget(QWidget):
 
         col_width = max(1.0, self.width() / 7.0)
         col = max(0, min(6, int(pos.x() / col_width)))
-        card_idx = self._card_index_at(pos)
-        add_col = self._add_button_at(pos) if card_idx == -1 else None
+        new_doc_idx = self._doc_hit_index_at(pos)
+        card_idx = -1 if new_doc_idx != -1 else self._card_index_at(pos)
+        add_col = self._add_button_at(pos) if (card_idx == -1 and new_doc_idx == -1) else None
         new_add_col = add_col if add_col is not None else -1
 
         if (
             col != self._hovered_col
             or new_add_col != self._hovered_add_col
             or card_idx != self._hovered_card_idx
+            or new_doc_idx != self._hovered_doc_idx
         ):
             self._hovered_col = col
             self._hovered_add_col = new_add_col
             self._hovered_card_idx = card_idx
+            self._hovered_doc_idx = new_doc_idx
             self.update()
 
-        is_interactive = card_idx != -1 or new_add_col != -1
+        is_interactive = card_idx != -1 or new_add_col != -1 or new_doc_idx != -1
         self.setCursor(
             Qt.CursorShape.PointingHandCursor if is_interactive else Qt.CursorShape.ArrowCursor
         )
@@ -676,6 +812,22 @@ class DailyAgendaCanvasWidget(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
+            doc_hit = self._doc_hit_at(pos)
+            if doc_hit is not None:
+                if (
+                    doc_hit.checkbox_rect.adjusted(-4, -4, 4, 4).contains(pos)
+                    and doc_hit.doc.id is not None
+                ):
+                    self.document_toggled.emit(doc_hit.doc.id, not doc_hit.doc.completed)
+                    self._pressed_doc_hit = None
+                    self._pressed_item = None
+                    self._drag_start_pos = None
+                    return
+                self._pressed_doc_hit = doc_hit
+                self._pressed_item = None
+                self._drag_start_pos = pos
+                return
+
             card = self._card_at(pos)
             if card is not None:
                 if (
@@ -683,11 +835,18 @@ class DailyAgendaCanvasWidget(QWidget):
                     and card.checkbox_rect.adjusted(-4, -4, 4, 4).contains(pos)
                     and card.item.id is not None
                 ):
-                    self.task_toggled.emit(card.item.id, not card.item.completed)
+                    if card.item.occurrence_date is not None:
+                        self.task_occurrence_toggled.emit(
+                            card.item.id, not card.item.completed, card.item.occurrence_date
+                        )
+                    else:
+                        self.task_toggled.emit(card.item.id, not card.item.completed)
                     self._pressed_item = None
+                    self._pressed_doc_hit = None
                     self._drag_start_pos = None
                     return
                 self._pressed_item = card.item
+                self._pressed_doc_hit = None
                 self._drag_start_pos = pos
                 return
 
@@ -700,6 +859,13 @@ class DailyAgendaCanvasWidget(QWidget):
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._pressed_doc_hit is not None:
+                dhit = self._pressed_doc_hit
+                self._pressed_doc_hit = None
+                self._drag_start_pos = None
+                if dhit.doc.id is not None:
+                    self.document_activated.emit(dhit.doc.id, dhit.ref_date)
+                return
             if self._pressed_item is not None:
                 item = self._pressed_item
                 self._pressed_item = None
@@ -709,14 +875,21 @@ class DailyAgendaCanvasWidget(QWidget):
             self._drag_start_pos = None
         super().mouseReleaseEvent(event)
 
+    def _accepts_mime(self, mime: QMimeData) -> bool:
+        return (
+            mime.hasFormat(MIME_ITEM_ID)
+            or mime.hasFormat(MIME_DOC_ID)
+            or mime.hasFormat(MIME_DOC_REF)
+        )
+
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasFormat(MIME_ITEM_ID):
+        if self._accepts_mime(event.mimeData()):
             event.acceptProposedAction()
             return
         super().dragEnterEvent(event)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:
-        if event.mimeData().hasFormat(MIME_ITEM_ID):
+        if self._accepts_mime(event.mimeData()):
             col_width = max(1.0, self.width() / 7.0)
             col = max(0, min(6, int(event.position().x() / col_width)))
             if col != self._drop_col:
@@ -735,24 +908,51 @@ class DailyAgendaCanvasWidget(QWidget):
     def dropEvent(self, event: QDropEvent) -> None:
         self._drop_col = -1
         self.update()
-        if event.mimeData().hasFormat(MIME_ITEM_ID):
-            raw = bytes(event.mimeData().data(MIME_ITEM_ID)).decode("utf-8", errors="ignore")
+        mime = event.mimeData()
+        col_width = max(1.0, self.width() / 7.0)
+        col = max(0, min(6, int(event.position().x() / col_width)))
+        target_date = self._week_start + timedelta(days=col)
+
+        if mime.hasFormat(MIME_ITEM_ID):
+            raw = bytes(mime.data(MIME_ITEM_ID)).decode("utf-8", errors="ignore")
             try:
                 item_id = int(raw)
             except ValueError:
                 return
-            col_width = max(1.0, self.width() / 7.0)
-            col = max(0, min(6, int(event.position().x() / col_width)))
-            target_date = self._week_start + timedelta(days=col)
             event.acceptProposedAction()
             self.item_dropped_on_date.emit(item_id, target_date)
             return
+        if mime.hasFormat(MIME_DOC_ID):
+            raw = bytes(mime.data(MIME_DOC_ID)).decode("utf-8", errors="ignore")
+            try:
+                doc_id = int(raw)
+            except ValueError:
+                return
+            event.acceptProposedAction()
+            self.document_dropped_on_date.emit(doc_id, target_date)
+            return
+        if mime.hasFormat(MIME_DOC_REF):
+            raw = bytes(mime.data(MIME_DOC_REF)).decode("utf-8", errors="ignore")
+            parts = raw.split(":", 1)
+            if len(parts) == 2:
+                try:
+                    doc_id = int(parts[0])
+                    from_date = date.fromisoformat(parts[1])
+                except ValueError:
+                    return
+                event.acceptProposedAction()
+                self.document_ref_moved.emit(doc_id, from_date, target_date)
+                return
         super().dropEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
-            if self._card_at(pos) is None and self._add_button_at(pos) is None:
+            if (
+                self._doc_hit_at(pos) is None
+                and self._card_at(pos) is None
+                and self._add_button_at(pos) is None
+            ):
                 col_width = max(1.0, self.width() / 7.0)
                 col = max(0, min(6, int(pos.x() / col_width)))
                 clicked_day = self._week_start + timedelta(days=col)
@@ -828,13 +1028,80 @@ class DailyAgendaCanvasWidget(QWidget):
         notes_font.setPointSize(8)
 
         self._cards = []
+        self._doc_hits = []
         self._add_btn_rects = {}
+
+        doc_badge_font = QFont(self.font())
+        doc_badge_font.setPointSize(7)
+        doc_badge_font.setWeight(QFont.Weight.Bold)
 
         for day_idx in range(7):
             col_left = day_idx * col_width
             row_left = col_left + COL_PAD_X
             row_width = max(24.0, col_width - COL_PAD_X * 2)
             y = COL_TOP_PAD
+
+            # Referenced Documents at top of the day column (clickable, checkable, draggable)
+            ref_date = self._week_start + timedelta(days=day_idx)
+            for doc in self._docs_by_day.get(day_idx, ()):
+                dh = self._doc_height(doc)
+                doc_rect = QRectF(col_left + 6.0, y, max(24.0, col_width - 12.0), dh)
+                doc_hit_idx = len(self._doc_hits)
+                is_doc_hovered = doc_hit_idx == self._hovered_doc_idx
+                accent = QColor(p.text_muted if doc.completed else p.now_line)
+                bg = QColor(accent)
+                bg.setAlpha(40 if is_doc_hovered else (16 if doc.completed else 22))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(bg)
+                painter.drawRoundedRect(doc_rect, 6.0, 6.0)
+                painter.setBrush(accent)
+                painter.drawRoundedRect(QRectF(doc_rect.left(), doc_rect.top(), 2.5, doc_rect.height()), 1.2, 1.2)
+
+                inner_left = doc_rect.left() + 8.0
+                inner_w = max(12.0, doc_rect.width() - 15.0)
+                cb_rect = QRectF(inner_left, y + 7.0, CHECKBOX_SIZE, CHECKBOX_SIZE)
+                _draw_task_checkbox(painter, cb_rect, doc.completed, p)
+
+                icon_rect = QRectF(cb_rect.right() + 5.0, y + 7.5, 9.0, 10.5)
+                _draw_document_icon(painter, icon_rect, accent)
+
+                painter.setFont(doc_badge_font)
+                painter.setPen(accent)
+                painter.drawText(
+                    QRectF(icon_rect.right() + 4.0, y + 5.0, max(10.0, doc_rect.right() - icon_rect.right() - 10.0), 15.0),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    "DOCUMENT",
+                )
+
+                df = QFont(title_font)
+                df.setStrikeOut(doc.completed)
+                painter.setFont(df)
+                painter.setPen(QColor(p.completed_text if doc.completed else p.text_primary))
+                elided_doc_title = QFontMetrics(df).elidedText(
+                    doc.display_title, Qt.TextElideMode.ElideRight, int(inner_w)
+                )
+                painter.drawText(
+                    QRectF(inner_left, y + 23.0, inner_w, 20.0),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    elided_doc_title,
+                )
+
+                if doc.preview_snippet:
+                    painter.setFont(notes_font)
+                    painter.setPen(QColor(p.text_muted if doc.completed else p.text_secondary))
+                    elided_snip = QFontMetrics(notes_font).elidedText(
+                        doc.preview_snippet, Qt.TextElideMode.ElideRight, int(inner_w)
+                    )
+                    painter.drawText(
+                        QRectF(inner_left, y + 43.0, inner_w, 16.0),
+                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                        elided_snip,
+                    )
+
+                self._doc_hits.append(
+                    _DocCardHit(doc=doc, ref_date=ref_date, rect=doc_rect, checkbox_rect=cb_rect)
+                )
+                y += dh + ROW_GAP
 
             segments = self._segments_by_day.get(day_idx, ())
             is_today_col = now_pos is not None and now_pos[0] == day_idx
@@ -860,19 +1127,25 @@ class DailyAgendaCanvasWidget(QWidget):
 
                 checkbox_rect: QRectF | None = None
                 time_left = row_left
+                cat_hex = category_color(item.category, p)
 
                 if item.is_task:
                     checkbox_rect = QRectF(row_left, y + 7.0, CHECKBOX_SIZE, CHECKBOX_SIZE)
-                    _draw_task_checkbox(painter, checkbox_rect, item.completed, p)
+                    _draw_task_checkbox(painter, checkbox_rect, item.completed, p, accent_color=cat_hex)
                     time_left = checkbox_rect.right() + 6.0
                 else:
                     painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QColor(p.event_stripe))
+                    painter.setBrush(QColor(cat_hex or p.event_stripe))
                     painter.drawEllipse(QPointF(row_left + 3.5, y + 13.0), 3.0, 3.0)
                     time_left = row_left + 12.0
 
-                # Row 1: Tabular time range
+                # Row 1: Tabular time range (+ recurrence & live countdown badge when enabled)
                 time_text = _format_segment_time(seg, self._use_24h)
+                if item.is_recurring:
+                    time_text = f"{time_text} ↻"
+                cd_lbl = format_event_countdown(item, self._now)
+                if cd_lbl:
+                    time_text = f"{time_text}  •  {cd_lbl}"
                 painter.setFont(time_font)
                 painter.setPen(QColor(p.completed_text if item.completed else p.text_secondary))
                 t_rect = QRectF(time_left, y + 5.0, max(10.0, row_left + row_width - time_left), 16.0)
@@ -938,8 +1211,14 @@ class WeekView(QFrame):
     item_context_menu_requested = Signal(object, object)  # (Item, QPoint)
     item_dropped_on_date = Signal(int, object)  # (item_id, date)
     task_toggled = Signal(int, bool)
+    task_occurrence_toggled = Signal(int, bool, object)  # (item_id, completed, occurrence_date)
     timed_slot_requested = Signal(object, int)  # (date, hour)
     all_day_slot_requested = Signal(object)  # (date,)
+    document_activated = Signal(int, object)  # (doc_id, ref_date)
+    document_context_menu_requested = Signal(object, object, object)  # (Document, ref_date, QPoint)
+    document_toggled = Signal(int, bool)  # (doc_id, completed)
+    document_dropped_on_date = Signal(int, object)  # (doc_id, target_date)
+    document_ref_moved = Signal(int, object, object)  # (doc_id, from_date, to_date)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -979,13 +1258,20 @@ class WeekView(QFrame):
         self._all_day_canvas.item_activated.connect(self.item_activated.emit)
         self._all_day_canvas.item_context_menu_requested.connect(self.item_context_menu_requested.emit)
         self._all_day_canvas.task_toggled.connect(self.task_toggled.emit)
+        self._all_day_canvas.task_occurrence_toggled.connect(self.task_occurrence_toggled.emit)
         self._all_day_canvas.day_double_clicked.connect(self.all_day_slot_requested.emit)
 
         self._agenda_canvas.item_activated.connect(self.item_activated.emit)
         self._agenda_canvas.item_context_menu_requested.connect(self.item_context_menu_requested.emit)
         self._agenda_canvas.item_dropped_on_date.connect(self.item_dropped_on_date.emit)
         self._agenda_canvas.task_toggled.connect(self.task_toggled.emit)
+        self._agenda_canvas.task_occurrence_toggled.connect(self.task_occurrence_toggled.emit)
         self._agenda_canvas.slot_double_clicked.connect(self.timed_slot_requested.emit)
+        self._agenda_canvas.document_activated.connect(self.document_activated.emit)
+        self._agenda_canvas.document_context_menu_requested.connect(self.document_context_menu_requested.emit)
+        self._agenda_canvas.document_toggled.connect(self.document_toggled.emit)
+        self._agenda_canvas.document_dropped_on_date.connect(self.document_dropped_on_date.emit)
+        self._agenda_canvas.document_ref_moved.connect(self.document_ref_moved.emit)
 
     def _sync_scrollbar_padding(self) -> None:
         sb = self._agenda_scroll.verticalScrollBar()
@@ -1007,6 +1293,7 @@ class WeekView(QFrame):
         all_day_items: list[Item],
         palette: ThemePalette,
         use_24h: bool,
+        docs_by_date: dict[date, list[Document]] | None = None,
     ) -> None:
         dates = week_dates(week_start)
         spans = layout_week_all_day_items(all_day_items, week_start)
@@ -1059,7 +1346,20 @@ class WeekView(QFrame):
             self._all_day_scroll.setFixedHeight(target_h)
             self._all_day_divider.setStyleSheet(f"background-color: {palette.grid_hour_line}; border: none;")
 
-        self._agenda_canvas.set_state(week_start, now, by_day, palette, use_24h)
+        docs_by_idx: dict[int, list[Document]] = {d: [] for d in range(7)}
+        if docs_by_date:
+            for day_idx, d in enumerate(dates):
+                if d in docs_by_date:
+                    docs_by_idx[day_idx] = list(docs_by_date[d])
+
+        self._agenda_canvas.set_state(
+            week_start,
+            now,
+            by_day,
+            palette,
+            use_24h,
+            docs_by_day=docs_by_idx,
+        )
         self._sync_scrollbar_padding()
 
     def update_clock(self, now: datetime) -> None:

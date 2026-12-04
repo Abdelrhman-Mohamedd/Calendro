@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime
 
-from core.models import Item, ItemKind, ScheduleKind
+from core.models import CATEGORY_LABELS, Item, ItemKind, ScheduleKind
+from core.recurrence import normalize_recurrence_rule
 
 MAX_TITLE_LENGTH = 200
 MAX_NOTES_LENGTH = 10_000
@@ -69,6 +70,22 @@ def validate_item(item: Item) -> Item:
         if end_date <= start_date:
             raise ValidationError("All-day end date must be after start date.")
 
+    category = (item.category or "").strip().lower()
+    if category not in CATEGORY_LABELS:
+        raise ValidationError(f"Unknown category '{category}'.")
+
+    recurrence_rule = normalize_recurrence_rule(item.recurrence_rule)
+    recurrence_until = item.recurrence_until
+    if item.schedule_kind == ScheduleKind.NONE:
+        recurrence_rule = ""
+        recurrence_until = None
+    elif recurrence_until is not None and (
+        not isinstance(recurrence_until, date) or isinstance(recurrence_until, datetime)
+    ):
+        raise ValidationError("Recurrence end date must be a valid date.")
+
+    show_countdown = bool(item.show_countdown) if item.kind == ItemKind.EVENT else False
+
     return replace(
         item,
         title=title,
@@ -78,5 +95,9 @@ def validate_item(item: Item) -> Item:
         local_end=local_end,
         start_date=start_date,
         end_date=end_date,
+        category=category,
+        recurrence_rule=recurrence_rule,
+        recurrence_until=recurrence_until,
+        show_countdown=show_countdown,
     )
 

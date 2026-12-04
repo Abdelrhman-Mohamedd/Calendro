@@ -23,11 +23,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QFrame, QMenu, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from core.calendar_logic import AllDaySpan, layout_week_all_day_items, month_grid_dates
-from core.models import Item, ScheduleKind
-from ui.styles import LIGHT_THEME, ThemePalette
-from ui.task_sidebar import MIME_ITEM_ID
+from core.models import Document, Item, ScheduleKind
+from ui.styles import LIGHT_THEME, ThemePalette, category_color
+from ui.task_sidebar import MIME_DOC_ID, MIME_DOC_REF, MIME_ITEM_ID
 from ui.week_view import (
+    _build_document_tooltip,
     _build_item_tooltip,
+    _draw_document_icon,
     _draw_task_checkbox,
     _format_minutes,
 )
@@ -44,6 +46,14 @@ class _MonthHit:
     item: Item
     rect: QRectF
     checkbox_rect: QRectF | None
+
+
+@dataclass(slots=True)
+class _MonthDocHit:
+    doc: Document
+    ref_date: date
+    rect: QRectF
+    checkbox_rect: QRectF
 
 
 @dataclass(slots=True)
@@ -107,8 +117,14 @@ class MonthGridCanvas(QWidget):
     item_context_menu_requested = Signal(object, object)  # (Item, QPoint)
     item_dropped_on_date = Signal(int, object)  # (item_id, date)
     task_toggled = Signal(int, bool)
+    task_occurrence_toggled = Signal(int, bool, object)  # (item_id, completed, occurrence_date)
     add_event_on_day_requested = Signal(object)  # (date,)
     add_task_on_day_requested = Signal(object)  # (date,)
+    document_activated = Signal(int, object)  # (doc_id, ref_date)
+    document_context_menu_requested = Signal(object, object, object)  # (Document, ref_date, QPoint)
+    document_toggled = Signal(int, bool)  # (doc_id, completed)
+    document_dropped_on_date = Signal(int, object)  # (doc_id, target_date)
+    document_ref_moved = Signal(int, object, object)  # (doc_id, from_date, to_date)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -119,12 +135,15 @@ class MonthGridCanvas(QWidget):
         self._focused_date: date = date.today()
         self._all_day_spans_by_row: dict[int, list[AllDaySpan]] = {}
         self._timed_by_date: dict[date, list[_TimedEntry]] = {}
+        self._docs_by_date: dict[date, list[Document]] = {}
         self._task_counts: dict[date, tuple[int, int]] = {}
         self._hits: list[_MonthHit] = []
+        self._doc_hits: list[_MonthDocHit] = []
         self._hovered_date: date | None = None
         self._drop_date: date | None = None
         self._drag_start_pos: QPointF | None = None
         self._pressed_item: Item | None = None
+        self._pressed_doc_hit: _MonthDocHit | None = None
         self._pressed_date: date | None = None
         self._palette: ThemePalette = LIGHT_THEME
         self._use_24h: bool = True
@@ -145,6 +164,7 @@ class MonthGridCanvas(QWidget):
         task_counts: dict[date, tuple[int, int]],
         palette: ThemePalette,
         use_24h: bool,
+        docs_by_date: dict[date, list[Document]] | None = None,
     ) -> None:
         self._year = year
         self._month = month
@@ -153,6 +173,7 @@ class MonthGridCanvas(QWidget):
         self._focused_date = focused_date
         self._all_day_spans_by_row = all_day_spans_by_row
         self._timed_by_date = timed_by_date
+        self._docs_by_date = docs_by_date or {}
         self._task_counts = task_counts
         self._palette = palette
         self._use_24h = use_24h
@@ -178,9 +199,19 @@ class MonthGridCanvas(QWidget):
                 return hit
         return None
 
+    def _doc_hit_at(self, pos: QPointF) -> _MonthDocHit | None:
+        for hit in reversed(self._doc_hits):
+            if hit.rect.contains(pos):
+                return hit
+        return None
+
     def event(self, ev: QEvent) -> bool:
         if ev.type() == QEvent.Type.ToolTip:
             pos = QPointF(ev.pos())
+            doc_hit = self._doc_hit_at(pos)
+            if doc_hit is not None:
+                QToolTip.showText(ev.globalPos(), _build_document_tooltip(doc_hit.doc, doc_hit.ref_date), self)
+                return True
             hit = self._hit_at(pos)
             if hit is not None:
                 QToolTip.showText(ev.globalPos(), _build_item_tooltip(hit.item, self._use_24h), self)
@@ -205,6 +236,25 @@ class MonthGridCanvas(QWidget):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
+        if (
+            self._drag_start_pos is not None
+            and self._pressed_doc_hit is not None
+            and self._pressed_doc_hit.doc.id is not None
+            and (event.buttons() & Qt.MouseButton.LeftButton)
+        ):
+            if (pos - self._drag_start_pos).manhattanLength() >= QApplication.startDragDistance():
+                dhit = self._pressed_doc_hit
+                self._pressed_doc_hit = None
+                self._pressed_date = None
+                self._drag_start_pos = None
+                drag = QDrag(self)
+                mime = QMimeData()
+                payload = f"{dhit.doc.id}:{dhit.ref_date.isoformat()}".encode("utf-8")
+                mime.setData(MIME_DOC_REF, payload)
+                drag.setMimeData(mime)
+                drag.exec(Qt.DropAction.MoveAction)
+                return
+
         if (
             self._drag_start_pos is not None
             and self._pressed_item is not None
@@ -235,6 +285,24 @@ class MonthGridCanvas(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
+            doc_hit = self._doc_hit_at(pos)
+            if doc_hit is not None:
+                if (
+                    doc_hit.checkbox_rect.adjusted(-3, -3, 3, 3).contains(pos)
+                    and doc_hit.doc.id is not None
+                ):
+                    self.document_toggled.emit(doc_hit.doc.id, not doc_hit.doc.completed)
+                    self._pressed_item = None
+                    self._pressed_doc_hit = None
+                    self._pressed_date = None
+                    self._drag_start_pos = None
+                    return
+                self._pressed_item = None
+                self._pressed_date = None
+                self._pressed_doc_hit = doc_hit
+                self._drag_start_pos = pos
+                return
+
             hit = self._hit_at(pos)
             if hit is not None:
                 if (
@@ -242,12 +310,19 @@ class MonthGridCanvas(QWidget):
                     and hit.checkbox_rect.adjusted(-3, -3, 3, 3).contains(pos)
                     and hit.item.id is not None
                 ):
-                    self.task_toggled.emit(hit.item.id, not hit.item.completed)
+                    if hit.item.occurrence_date is not None:
+                        self.task_occurrence_toggled.emit(
+                            hit.item.id, not hit.item.completed, hit.item.occurrence_date
+                        )
+                    else:
+                        self.task_toggled.emit(hit.item.id, not hit.item.completed)
                     self._pressed_item = None
+                    self._pressed_doc_hit = None
                     self._pressed_date = None
                     self._drag_start_pos = None
                     return
                 self._pressed_item = hit.item
+                self._pressed_doc_hit = None
                 self._pressed_date = None
                 self._drag_start_pos = pos
                 return
@@ -255,6 +330,7 @@ class MonthGridCanvas(QWidget):
             clicked_date = self._date_at(pos)
             if clicked_date is not None:
                 self._pressed_item = None
+                self._pressed_doc_hit = None
                 self._pressed_date = clicked_date
                 self._drag_start_pos = pos
                 return
@@ -262,6 +338,13 @@ class MonthGridCanvas(QWidget):
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._pressed_doc_hit is not None:
+                dhit = self._pressed_doc_hit
+                self._pressed_doc_hit = None
+                self._drag_start_pos = None
+                if dhit.doc.id is not None:
+                    self.document_activated.emit(dhit.doc.id, dhit.ref_date)
+                return
             if self._pressed_item is not None:
                 item = self._pressed_item
                 self._pressed_item = None
@@ -277,14 +360,21 @@ class MonthGridCanvas(QWidget):
             self._drag_start_pos = None
         super().mouseReleaseEvent(event)
 
+    def _accepts_mime(self, mime: QMimeData) -> bool:
+        return (
+            mime.hasFormat(MIME_ITEM_ID)
+            or mime.hasFormat(MIME_DOC_ID)
+            or mime.hasFormat(MIME_DOC_REF)
+        )
+
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasFormat(MIME_ITEM_ID):
+        if self._accepts_mime(event.mimeData()):
             event.acceptProposedAction()
             return
         super().dragEnterEvent(event)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:
-        if event.mimeData().hasFormat(MIME_ITEM_ID):
+        if self._accepts_mime(event.mimeData()):
             d = self._date_at(event.position())
             if d != self._drop_date:
                 self._drop_date = d
@@ -302,21 +392,49 @@ class MonthGridCanvas(QWidget):
     def dropEvent(self, event: QDropEvent) -> None:
         self._drop_date = None
         self.update()
-        if event.mimeData().hasFormat(MIME_ITEM_ID):
-            raw = bytes(event.mimeData().data(MIME_ITEM_ID)).decode("utf-8", errors="ignore")
+        mime = event.mimeData()
+        target_date = self._date_at(event.position())
+        if target_date is None:
+            return
+        if mime.hasFormat(MIME_ITEM_ID):
+            raw = bytes(mime.data(MIME_ITEM_ID)).decode("utf-8", errors="ignore")
             try:
                 item_id = int(raw)
             except ValueError:
                 return
-            target_date = self._date_at(event.position())
-            if target_date is not None:
-                event.acceptProposedAction()
-                self.item_dropped_on_date.emit(item_id, target_date)
+            event.acceptProposedAction()
+            self.item_dropped_on_date.emit(item_id, target_date)
             return
+        if mime.hasFormat(MIME_DOC_ID):
+            raw = bytes(mime.data(MIME_DOC_ID)).decode("utf-8", errors="ignore")
+            try:
+                doc_id = int(raw)
+            except ValueError:
+                return
+            event.acceptProposedAction()
+            self.document_dropped_on_date.emit(doc_id, target_date)
+            return
+        if mime.hasFormat(MIME_DOC_REF):
+            raw = bytes(mime.data(MIME_DOC_REF)).decode("utf-8", errors="ignore")
+            parts = raw.split(":", 1)
+            if len(parts) == 2:
+                try:
+                    doc_id = int(parts[0])
+                    from_date = date.fromisoformat(parts[1])
+                except ValueError:
+                    return
+                event.acceptProposedAction()
+                self.document_ref_moved.emit(doc_id, from_date, target_date)
+                return
         super().dropEvent(event)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         pos = QPointF(event.pos())
+        doc_hit = self._doc_hit_at(pos)
+        if doc_hit is not None:
+            self.document_context_menu_requested.emit(doc_hit.doc, doc_hit.ref_date, event.globalPos())
+            event.accept()
+            return
         hit = self._hit_at(pos)
         if hit is not None:
             self.item_context_menu_requested.emit(hit.item, event.globalPos())
@@ -370,6 +488,7 @@ class MonthGridCanvas(QWidget):
 
         hair_pen = QPen(QColor(p.grid_hour_line), 1)
         self._hits = []
+        self._doc_hits = []
 
         # 1. Paint cell backgrounds, borders, day numbers, and task counters
         for idx, cell_date in enumerate(self._dates):
@@ -466,14 +585,15 @@ class MonthGridCanvas(QWidget):
                 top = row_top + span.row * (ITEM_ROW_HEIGHT + ITEM_ROW_GAP)
                 rect = QRectF(left, top, max(16.0, right - left), ITEM_ROW_HEIGHT)
 
+                cat_hex = category_color(item.category, p)
                 if item.is_event:
-                    stripe = QColor(p.event_stripe)
+                    stripe = QColor(cat_hex or p.event_stripe)
                     fg = QColor(p.text_primary)
                 elif item.completed:
                     stripe = QColor(p.text_muted)
                     fg = QColor(p.completed_text)
                 else:
-                    stripe = QColor(p.task_stripe)
+                    stripe = QColor(cat_hex or p.task_stripe)
                     fg = QColor(p.text_primary)
 
                 bg = QColor(stripe)
@@ -491,14 +611,14 @@ class MonthGridCanvas(QWidget):
                 if item.is_task and rect.width() >= 30.0:
                     cb_y = rect.top() + (rect.height() - CHECKBOX_SIZE) / 2.0
                     checkbox_rect = QRectF(rect.left() + 5.0, cb_y, CHECKBOX_SIZE, CHECKBOX_SIZE)
-                    _draw_task_checkbox(painter, checkbox_rect, item.completed, p)
+                    _draw_task_checkbox(painter, checkbox_rect, item.completed, p, accent_color=cat_hex)
                     text_left = checkbox_rect.right() + 4.0
 
                 draw_font = QFont(item_font)
                 draw_font.setStrikeOut(item.is_task and item.completed)
                 painter.setFont(draw_font)
                 painter.setPen(fg)
-                label = item.title
+                label = f"↻ {item.title}" if item.is_recurring else item.title
                 if span.continues_before:
                     label = f"← {label}"
                 if span.continues_after:
@@ -510,43 +630,84 @@ class MonthGridCanvas(QWidget):
                 painter.drawText(t_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided)
                 self._hits.append(_MonthHit(item=item, rect=rect, checkbox_rect=checkbox_rect))
 
-            # Paint borderless timed rows in free lanes for each day of this week row
+            # Paint referenced Documents + borderless timed rows in free lanes for each day of this week row
             for col in range(7):
                 cell_date = self._dates[week_row * 7 + col]
+                day_docs = self._docs_by_date.get(cell_date, ())
                 timed = self._timed_by_date.get(cell_date, ())
+                day_entries: list[Document | _TimedEntry] = list(day_docs)
+                day_entries.extend(timed)
+
                 free_lanes = [lane for lane in range(max_slots) if lane not in col_occupied_lanes[col]]
 
                 hidden = col_hidden_all_day[col]
-                if len(timed) > len(free_lanes) or (hidden > 0 and len(free_lanes) > 0):
-                    # Keep the bottom-most free lane for "+N more"
+                if len(day_entries) > len(free_lanes) or (hidden > 0 and len(free_lanes) > 0):
                     usable_lanes = free_lanes[:-1] if free_lanes else []
-                    visible_timed = timed[: len(usable_lanes)]
-                    overflow = hidden + max(0, len(timed) - len(visible_timed))
+                    visible_entries = day_entries[: len(usable_lanes)]
+                    overflow = hidden + max(0, len(day_entries) - len(visible_entries))
                     more_lane = free_lanes[-1] if free_lanes else None
                 else:
                     usable_lanes = free_lanes
-                    visible_timed = timed
+                    visible_entries = day_entries
                     overflow = hidden
                     more_lane = None
 
                 cell_left = col * col_w + 7.0
                 cell_w = max(16.0, col_w - 14.0)
 
-                for entry, lane in zip(visible_timed, usable_lanes):
-                    item = entry.item
+                for entry, lane in zip(visible_entries, usable_lanes):
                     top = row_top + lane * (ITEM_ROW_HEIGHT + ITEM_ROW_GAP)
+                    if isinstance(entry, Document):
+                        rect = QRectF(col * col_w + 6.0, top, max(16.0, col_w - 12.0), ITEM_ROW_HEIGHT)
+                        accent = QColor(p.text_muted if entry.completed else p.now_line)
+                        bg = QColor(accent)
+                        bg.setAlpha(18 if entry.completed else 28)
+                        painter.setPen(Qt.PenStyle.NoPen)
+                        painter.setBrush(bg)
+                        painter.drawRoundedRect(rect, 4.0, 4.0)
+                        painter.setBrush(accent)
+                        painter.drawRoundedRect(QRectF(rect.left(), rect.top(), 2.5, rect.height()), 1.0, 1.0)
+
+                        cb_y = rect.top() + (rect.height() - CHECKBOX_SIZE) / 2.0
+                        cb_rect = QRectF(rect.left() + 5.0, cb_y, CHECKBOX_SIZE, CHECKBOX_SIZE)
+                        _draw_task_checkbox(painter, cb_rect, entry.completed, p)
+
+                        icon_rect = QRectF(cb_rect.right() + 4.0, rect.top() + 3.5, 8.0, 10.0)
+                        _draw_document_icon(painter, icon_rect, accent)
+
+                        text_left = icon_rect.right() + 4.0
+                        avail_w = max(4.0, rect.right() - text_left - 5.0)
+                        df = QFont(item_font)
+                        df.setStrikeOut(entry.completed)
+                        painter.setFont(df)
+                        painter.setPen(QColor(p.completed_text if entry.completed else p.text_primary))
+                        elided = QFontMetrics(df).elidedText(
+                            entry.display_title, Qt.TextElideMode.ElideRight, int(avail_w)
+                        )
+                        painter.drawText(
+                            QRectF(text_left, rect.top(), avail_w, rect.height()),
+                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                            elided,
+                        )
+                        self._doc_hits.append(
+                            _MonthDocHit(doc=entry, ref_date=cell_date, rect=rect, checkbox_rect=cb_rect)
+                        )
+                        continue
+
+                    item = entry.item
                     rect = QRectF(cell_left, top, cell_w, ITEM_ROW_HEIGHT)
 
                     checkbox_rect = None
                     text_left = rect.left()
+                    cat_hex = category_color(item.category, p)
                     if item.is_task:
                         cb_y = rect.top() + (rect.height() - CHECKBOX_SIZE) / 2.0
                         checkbox_rect = QRectF(rect.left(), cb_y, CHECKBOX_SIZE, CHECKBOX_SIZE)
-                        _draw_task_checkbox(painter, checkbox_rect, item.completed, p)
+                        _draw_task_checkbox(painter, checkbox_rect, item.completed, p, accent_color=cat_hex)
                         text_left = checkbox_rect.right() + 5.0
                     else:
                         painter.setPen(Qt.PenStyle.NoPen)
-                        painter.setBrush(QColor(p.event_stripe))
+                        painter.setBrush(QColor(cat_hex or p.event_stripe))
                         painter.drawEllipse(QPointF(rect.left() + 3.0, rect.center().y()), 2.6, 2.6)
                         text_left = rect.left() + 10.0
 
@@ -599,8 +760,14 @@ class MonthView(QFrame):
     item_context_menu_requested = Signal(object, object)  # (Item, QPoint)
     item_dropped_on_date = Signal(int, object)  # (item_id, date)
     task_toggled = Signal(int, bool)
+    task_occurrence_toggled = Signal(int, bool, object)  # (item_id, completed, occurrence_date)
     add_event_on_day_requested = Signal(object)  # (date,)
     add_task_on_day_requested = Signal(object)  # (date,)
+    document_activated = Signal(int, object)  # (doc_id, ref_date)
+    document_context_menu_requested = Signal(object, object, object)  # (Document, ref_date, QPoint)
+    document_toggled = Signal(int, bool)  # (doc_id, completed)
+    document_dropped_on_date = Signal(int, object)  # (doc_id, target_date)
+    document_ref_moved = Signal(int, object, object)  # (doc_id, from_date, to_date)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -620,8 +787,14 @@ class MonthView(QFrame):
         self._grid.item_context_menu_requested.connect(self.item_context_menu_requested.emit)
         self._grid.item_dropped_on_date.connect(self.item_dropped_on_date.emit)
         self._grid.task_toggled.connect(self.task_toggled.emit)
+        self._grid.task_occurrence_toggled.connect(self.task_occurrence_toggled.emit)
         self._grid.add_event_on_day_requested.connect(self.add_event_on_day_requested.emit)
         self._grid.add_task_on_day_requested.connect(self.add_task_on_day_requested.emit)
+        self._grid.document_activated.connect(self.document_activated.emit)
+        self._grid.document_context_menu_requested.connect(self.document_context_menu_requested.emit)
+        self._grid.document_toggled.connect(self.document_toggled.emit)
+        self._grid.document_dropped_on_date.connect(self.document_dropped_on_date.emit)
+        self._grid.document_ref_moved.connect(self.document_ref_moved.emit)
 
     def set_month_data(
         self,
@@ -635,6 +808,7 @@ class MonthView(QFrame):
         all_day_items: list[Item],
         palette: ThemePalette,
         use_24h: bool,
+        docs_by_date: dict[date, list[Document]] | None = None,
     ) -> None:
         dates = month_grid_dates(year, month, first_weekday)
         grid_start = dates[0]
@@ -707,4 +881,5 @@ class MonthView(QFrame):
             task_counts=task_counts,
             palette=palette,
             use_24h=use_24h,
+            docs_by_date=docs_by_date,
         )
