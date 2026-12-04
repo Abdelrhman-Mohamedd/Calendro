@@ -2,7 +2,7 @@
 Type=Application
 Name=Calendro
 GenericName=Calendar and Task Manager
-Comment=Lightweight, offline-first desktop calendar and task manager
+Comment=Offline-first desktop calendar, task manager, and rich document workspace
 Exec=calendro
 Icon=io.github.abdelrhman_mohamedd.Calendro
 Terminal=false

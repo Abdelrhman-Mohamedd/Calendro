@@ -7,6 +7,7 @@
 set -euo pipefail
 
 APP_ID="io.github.abdelrhman_mohamedd.Calendro"
+LEGACY_APP_ID="io.github.calendro.Calendar"
 BUNDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA_HOME="${XDG_DATA_HOME:-${HOME}/.local/share}"
 INSTALL_DIR="${HOME}/.local/opt/calendro"
@@ -15,15 +16,30 @@ APPS_DIR="${DATA_HOME}/applications"
 ICON_DIR="${DATA_HOME}/icons/hicolor/scalable/apps"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-    rm -rf "${INSTALL_DIR}" "${BIN_DIR}/calendro" "${APPS_DIR}/${APP_ID}.desktop" "${ICON_DIR}/${APP_ID}.svg"
-    echo "Uninstalled Calendro from ${HOME}/.local."
+    rm -rf "${INSTALL_DIR}" "${BIN_DIR}/calendro" \
+        "${APPS_DIR}/${APP_ID}.desktop" "${ICON_DIR}/${APP_ID}.svg" \
+        "${APPS_DIR}/${LEGACY_APP_ID}.desktop" "${ICON_DIR}/${LEGACY_APP_ID}.svg"
+    echo "Uninstalled Calendro from ${HOME}/.local (your data in ${DATA_HOME}/calendro was kept)."
     exit 0
 fi
 
+# Back up existing user database before replacing an older installation
+DB_FILE="${DATA_HOME}/calendro/calendro.db"
+if [[ -f "${DB_FILE}" ]]; then
+    mkdir -p "${DATA_HOME}/calendro/backups"
+    BACKUP_PATH="${DATA_HOME}/calendro/backups/calendro-pre-upgrade-$(date +%Y%m%d-%H%M%S).db"
+    cp -f "${DB_FILE}" "${BACKUP_PATH}"
+    echo "Backed up existing database to ${BACKUP_PATH}"
+fi
+
+# Replace any previous installation cleanly (including hidden/internal files)
+rm -rf "${INSTALL_DIR}"
 mkdir -p "${INSTALL_DIR}" "${BIN_DIR}" "${APPS_DIR}" "${ICON_DIR}"
-rm -rf "${INSTALL_DIR:?}"/*
 cp -a "${BUNDLE_DIR}/." "${INSTALL_DIR}/"
 ln -sf "${INSTALL_DIR}/calendro" "${BIN_DIR}/calendro"
+
+# Remove legacy v0.1.0 desktop entry and icon to prevent duplicate launcher icons
+rm -f "${APPS_DIR}/${LEGACY_APP_ID}.desktop" "${ICON_DIR}/${LEGACY_APP_ID}.svg"
 
 ICON_SRC="${INSTALL_DIR}/_internal/resources/icons/calendro.svg"
 if [[ ! -f "${ICON_SRC}" ]]; then
@@ -38,7 +54,7 @@ cat > "${APPS_DIR}/${APP_ID}.desktop" <<EOF
 Type=Application
 Name=Calendro
 GenericName=Calendar and Task Manager
-Comment=Lightweight, offline-first desktop calendar and task manager
+Comment=Offline-first desktop calendar, task manager, and rich document workspace
 Exec=${INSTALL_DIR}/calendro
 Icon=${APP_ID}
 Terminal=false

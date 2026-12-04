@@ -7,6 +7,7 @@
 set -euo pipefail
 
 APP_ID="io.github.abdelrhman_mohamedd.Calendro"
+LEGACY_APP_ID="io.github.calendro.Calendar"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 DATA_HOME="${XDG_DATA_HOME:-${HOME}/.local/share}"
@@ -16,7 +17,8 @@ DESKTOP_DST="${APPS_DIR}/${APP_ID}.desktop"
 ICON_DST="${ICON_DIR}/${APP_ID}.svg"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-    rm -f "${DESKTOP_DST}" "${ICON_DST}"
+    rm -f "${DESKTOP_DST}" "${ICON_DST}" \
+        "${APPS_DIR}/${LEGACY_APP_ID}.desktop" "${ICON_DIR}/${LEGACY_APP_ID}.svg"
     echo "Removed Calendro desktop entry and icon from ${DATA_HOME}."
     exit 0
 fi
@@ -32,7 +34,10 @@ if [[ ! -x "${EXEC_BIN}" ]]; then
     fi
 fi
 
-mkdir -p "${APPS_DIR}" "${ICON_DIR}"
+mkdir -p "${APPS_DIR}" "${ICON_DIR}" "${HOME}/.local/bin"
+# Remove legacy v0.1.0 desktop entry and icon to prevent duplicate launcher icons
+rm -f "${APPS_DIR}/${LEGACY_APP_ID}.desktop" "${ICON_DIR}/${LEGACY_APP_ID}.svg"
+ln -sf "${EXEC_BIN}" "${HOME}/.local/bin/calendro"
 cp "${PROJECT_ROOT}/resources/icons/calendro.svg" "${ICON_DST}"
 
 cat > "${DESKTOP_DST}" <<EOF
@@ -40,7 +45,7 @@ cat > "${DESKTOP_DST}" <<EOF
 Type=Application
 Name=Calendro
 GenericName=Calendar and Task Manager
-Comment=Lightweight, offline-first desktop calendar and task manager
+Comment=Offline-first desktop calendar, task manager, and rich document workspace
 Exec=${EXEC_BIN}
 Icon=${APP_ID}
 Terminal=false
