@@ -25,11 +25,11 @@ A lightweight, offline-first desktop calendar, task manager, and rich document w
 
 ### Linux (Standalone — No Python Required)
 
-Download `Calendro-0.2.0-linux-x86_64.tar.gz` from `releases/` (or GitHub Releases), extract, and run:
+Download `Calendro-0.2.1-linux-x86_64.tar.gz` from `releases/` (or GitHub Releases), extract, and run:
 
 ```bash
-tar -xzf Calendro-0.2.0-linux-x86_64.tar.gz
-cd Calendro-0.2.0-linux-x86_64
+tar -xzf Calendro-0.2.1-linux-x86_64.tar.gz
+cd Calendro-0.2.1-linux-x86_64
 ./calendro          # Run directly (portable)
 ./install.sh        # Optional: install into ~/.local + desktop app launcher
 ./install.sh --uninstall
@@ -40,24 +40,24 @@ cd Calendro-0.2.0-linux-x86_64
 Requires Python 3.11+:
 
 ```bash
-pip install releases/calendro-0.2.0-py3-none-any.whl
+pip install releases/calendro-0.2.1-py3-none-any.whl
 calendro
 ```
 
 ### Windows Standalone Bundle (`.zip`) & Installer (`-setup.exe`)
 
-Push a release tag (e.g. `git tag v0.2.0 && git push --tags`) to trigger [.github/workflows/release.yml](.github/workflows/release.yml), which automatically tests and publishes:
+Push a release tag (e.g. `git tag v0.2.1 && git push --tags`) to trigger [.github/workflows/release.yml](.github/workflows/release.yml), which automatically tests and publishes:
 
-- `Calendro-0.2.0-windows-x86_64-setup.exe` (per-user Inno Setup installer — no admin UAC required)
-- `Calendro-0.2.0-windows-x86_64.zip` (portable bundle)
-- `Calendro-0.2.0-linux-x86_64.tar.gz` (standalone Linux bundle)
+- `Calendro-0.2.1-windows-x86_64-setup.exe` (per-user Inno Setup installer — no admin UAC required)
+- `Calendro-0.2.1-windows-x86_64.zip` (portable bundle)
+- `Calendro-0.2.1-linux-x86_64.tar.gz` (standalone Linux bundle)
 - `SHA256SUMS.txt`
 
 Or build locally on Windows 10/11 in one command:
 
 ```powershell
 pip install -e ".[dev]" pyinstaller
-.\packaging\windows\build_windows.ps1 -Version 0.2.0
+.\packaging\windows\build_windows.ps1 -Version 0.2.1
 ```
 
 ### Verify Downloads

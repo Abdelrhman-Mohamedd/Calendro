@@ -1,8 +1,8 @@
 ; Inno Setup script for Calendro (Windows 10 / 11, per-user install, no admin UAC needed)
-; Build via: iscc /DAppVersion=0.2.0 packaging\windows\calendro.iss
+; Build via: iscc /DAppVersion=0.2.1 packaging\windows\calendro.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 
 [Setup]

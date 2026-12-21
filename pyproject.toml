@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "calendro"
-version = "0.2.0"
+version = "0.2.1"
 description = "A lightweight, offline-first desktop calendar, task manager, and rich document workspace for Windows and Linux."
 readme = "README.md"
 requires-python = ">=3.11"

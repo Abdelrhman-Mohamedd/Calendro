@@ -59,6 +59,11 @@
   </branding>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.1" date="2026-12-21">
+      <description>
+        <p>Default week layout now runs Saturday through Friday across Week View, Month View, Mini Calendar, and date pickers, with a configurable Start Week On menu (Saturday, Sunday, or Monday) and matching 2-letter Weekly recurrence pills.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-04">
       <description>
         <p>Major feature release adding a dedicated Word/Notion-style Rich Docs workspace (Markdown live conversion, resizable table designs, pasted images, full-color emojis, Find and Replace, Heading Outline, checklist progress footer, PDF and Markdown export, .md import, pinned and draggable tabs, and collapsible Completed Docs), native recurring events and tasks with per-occurrence completion, subtle color categories with live filtering, a quiet Focus/Pomodoro timer, optional live Event Countdowns, RFC 5545 .ics import, and drag-to-reorder Inbox.</p>
