@@ -362,7 +362,7 @@ def _build_topics() -> list[_ManualTopic]:
         _ManualTopic(
             key="data",
             title="Themes & Data",
-            search_blob="theme dark light system 24h 12h clock monday sunday backup restore export ics sqlite database privacy",
+            search_blob="theme dark light system 24h 12h clock saturday sunday monday friday week start backup restore export ics sqlite database privacy",
             html_body="""
                 <h2>Themes, Preferences &amp; Offline Data</h2>
 
@@ -371,7 +371,8 @@ def _build_topics() -> list[_ManualTopic]:
                     <li>Use the bottom-left <b>Sun / Moon</b> icon (<code>Ctrl+D</code>) to flip
                     between Dark and Light themes immediately.</li>
                     <li>Use the <b>Settings</b> sliders icon for <b>System (Auto)</b> theme,
-                    <b>24-Hour / 12-Hour</b> clock, and <b>Monday / Sunday</b> week start.</li>
+                    <b>24-Hour / 12-Hour</b> clock, and <b>Start Week On</b>
+                    (<b>Saturday – Friday</b> by default, plus Sunday – Saturday or Monday – Sunday).</li>
                 </ul>
 
                 <h3>100% Local Storage, Export &amp; Backups</h3>

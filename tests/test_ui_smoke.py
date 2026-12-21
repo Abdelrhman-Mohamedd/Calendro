@@ -524,19 +524,35 @@ def test_inbox_documents_stay_in_inbox_when_referenced_on_days_until_completed_o
         win.show()
         qapp.processEvents()
 
+        # Default week runs Saturday -> Friday (May 30 -> Jun 5 for Wed Jun 3, 2026)
+        assert win._first_weekday == 5
+        assert win._displayed_week_start == date(2026, 5, 30)
+        assert win._displayed_week_start.weekday() == 5  # Saturday
+        assert (win._displayed_week_start + timedelta(days=6)) == date(2026, 6, 5)
+        assert (win._displayed_week_start + timedelta(days=6)).weekday() == 4  # Friday
+
+        # Switching week start day updates displayed week & persists cleanly
+        win.set_first_weekday(0)
+        assert win._displayed_week_start == date(2026, 6, 1)
+        win.set_first_weekday(6)
+        assert win._displayed_week_start == date(2026, 5, 31)
+        win.set_first_weekday(5)
+        assert win._displayed_week_start == date(2026, 5, 30)
+        assert repo.get_setting("first_weekday") == "5"
+
         # Document starts in Inbox (not yet linked to any day)
         assert len(win._sidebar._documents) == 1
         assert win._sidebar._documents[0].id == doc.id
 
-        # Drag/drop Document from Inbox onto June 5 AND June 6 -> creates references & STAYS in Inbox!
+        # Drag/drop Document from Inbox onto June 4 AND June 5 (both inside Sat May 30 - Fri Jun 5 & June 2026)
+        win.handle_document_dropped_on_date(doc.id, date(2026, 6, 4))
         win.handle_document_dropped_on_date(doc.id, date(2026, 6, 5))
-        win.handle_document_dropped_on_date(doc.id, date(2026, 6, 6))
         qapp.processEvents()
 
         assert len(repo.list_inbox_documents()) == 1
-        assert repo.get_document(doc.id).ref_dates == (date(2026, 6, 5), date(2026, 6, 6))
+        assert repo.get_document(doc.id).ref_dates == (date(2026, 6, 4), date(2026, 6, 5))
+        assert date(2026, 6, 4) in win._sidebar.mini_calendar._grid._active_dates
         assert date(2026, 6, 5) in win._sidebar.mini_calendar._grid._active_dates
-        assert date(2026, 6, 6) in win._sidebar.mini_calendar._grid._active_dates
 
         # Week View shows both Document references and clicking one opens its Docs tab
         win.set_view_mode("week")
@@ -563,7 +579,7 @@ def test_inbox_documents_stay_in_inbox_when_referenced_on_days_until_completed_o
         win._month_view._grid.repaint()
         assert len(win._month_view._grid._doc_hits) == 2
 
-        win._month_view.document_activated.emit(doc.id, date(2026, 6, 6))
+        win._month_view.document_activated.emit(doc.id, date(2026, 6, 4))
         qapp.processEvents()
         assert win._view_mode == "docs"
         assert win._doc_view._back_btn.text() == "Back to Month"
@@ -585,7 +601,7 @@ def test_inbox_documents_stay_in_inbox_when_referenced_on_days_until_completed_o
         assert win._view_mode == "docs"
 
         # Removing one day reference leaves the Document safely in Inbox and on the other day
-        win.handle_document_ref_dropped_on_inbox(doc.id, date(2026, 6, 6))
+        win.handle_document_ref_dropped_on_inbox(doc.id, date(2026, 6, 4))
         assert repo.get_document(doc.id).ref_dates == (date(2026, 6, 5),)
         assert len(repo.list_inbox_documents()) == 1
 

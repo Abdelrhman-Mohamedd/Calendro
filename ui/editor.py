@@ -55,11 +55,13 @@ class ItemEditorDialog(QDialog):
         default_date: date | None = None,
         default_hour: int = 9,
         use_24h: bool = True,
+        first_weekday: int = 5,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._existing = existing_item
         self._use_24h = use_24h
+        self._first_weekday = first_weekday if 0 <= first_weekday <= 6 else 5
         self._result_item: Item | None = None
         self._delete_requested = False
         self._last_start_qdate: QDate | None = None
@@ -152,10 +154,13 @@ class ItemEditorDialog(QDialog):
 
         # Date & time fields
         time_fmt = "HH:mm" if use_24h else "h:mm AP"
+        qt_first_day = Qt.DayOfWeek((self._first_weekday % 7) + 1)
 
         self._start_date_edit = QDateEdit()
         self._start_date_edit.setCalendarPopup(True)
         self._start_date_edit.setDisplayFormat("yyyy-MM-dd")
+        if self._start_date_edit.calendarWidget() is not None:
+            self._start_date_edit.calendarWidget().setFirstDayOfWeek(qt_first_day)
 
         self._start_time_edit = QTimeEdit()
         self._start_time_edit.setDisplayFormat(time_fmt)
@@ -173,6 +178,8 @@ class ItemEditorDialog(QDialog):
         self._end_date_edit = QDateEdit()
         self._end_date_edit.setCalendarPopup(True)
         self._end_date_edit.setDisplayFormat("yyyy-MM-dd")
+        if self._end_date_edit.calendarWidget() is not None:
+            self._end_date_edit.calendarWidget().setFirstDayOfWeek(qt_first_day)
 
         self._end_time_edit = QTimeEdit()
         self._end_time_edit.setDisplayFormat(time_fmt)
@@ -254,6 +261,8 @@ class ItemEditorDialog(QDialog):
         self._until_date_edit = QDateEdit()
         self._until_date_edit.setCalendarPopup(True)
         self._until_date_edit.setDisplayFormat("yyyy-MM-dd")
+        if self._until_date_edit.calendarWidget() is not None:
+            self._until_date_edit.calendarWidget().setFirstDayOfWeek(qt_first_day)
         repeat_top.addWidget(self._until_date_edit)
         repeat_box.addLayout(repeat_top)
 
@@ -262,15 +271,26 @@ class ItemEditorDialog(QDialog):
         wd_row.setContentsMargins(0, 0, 0, 0)
         wd_row.setSpacing(4)
         self._weekday_btns: list[QPushButton] = []
-        for idx, letter in enumerate(("M", "T", "W", "T", "F", "S", "S")):
-            wbtn = QPushButton(letter)
+        weekday_specs = (
+            ("Mo", "Monday"),
+            ("Tu", "Tuesday"),
+            ("We", "Wednesday"),
+            ("Th", "Thursday"),
+            ("Fr", "Friday"),
+            ("Sa", "Saturday"),
+            ("Su", "Sunday"),
+        )
+        for short_lbl, full_name in weekday_specs:
+            wbtn = QPushButton(short_lbl)
             wbtn.setObjectName("docActionPill")
             wbtn.setCheckable(True)
-            wbtn.setFixedSize(32, 28)
+            wbtn.setFixedSize(36, 28)
             wbtn.setStyleSheet("padding: 0px;")
+            wbtn.setToolTip(full_name)
             wbtn.setCursor(Qt.CursorShape.PointingHandCursor)
-            wd_row.addWidget(wbtn)
             self._weekday_btns.append(wbtn)
+        for offset in range(7):
+            wd_row.addWidget(self._weekday_btns[(self._first_weekday + offset) % 7])
         wd_row.addStretch(1)
         repeat_box.addWidget(self._weekday_row_widget)
 

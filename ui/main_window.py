@@ -55,6 +55,12 @@ from ui.week_view import WeekView
 
 CLOCK_REFRESH_MS = 30_000
 MAX_UNDO_HISTORY = 50
+DEFAULT_FIRST_WEEKDAY = 5  # Saturday (week runs Saturday -> Friday)
+
+
+def _qt_day_of_week(first_weekday: int) -> Qt.DayOfWeek:
+    """Convert Python weekday (0=Monday .. 5=Saturday, 6=Sunday) to Qt.DayOfWeek."""
+    return Qt.DayOfWeek((first_weekday % 7) + 1)
 
 
 @dataclass(slots=True)
@@ -129,8 +135,8 @@ class MainWindow(QMainWindow):
         stored_first_day = self._repo.get_setting("first_weekday", "")
         self._first_weekday = (
             int(stored_first_day)
-            if stored_first_day in {"0", "6"}
-            else _detect_locale_first_weekday()
+            if stored_first_day in {"0", "5", "6"}
+            else DEFAULT_FIRST_WEEKDAY
         )
         self._palette = get_theme(self._theme_name)
         self._undo_stack: list[_UndoEntry] = []
@@ -501,11 +507,23 @@ class MainWindow(QMainWindow):
         self._use_24h_action.triggered.connect(self._toggle_24h_clock)
         menu.addAction(self._use_24h_action)
 
-        self._monday_start_action = QAction("Start Week on Monday", self)
-        self._monday_start_action.setCheckable(True)
-        self._monday_start_action.setChecked(self._first_weekday == 0)
-        self._monday_start_action.triggered.connect(self._toggle_week_start_day)
-        menu.addAction(self._monday_start_action)
+        week_start_menu = menu.addMenu("Start Week On")
+        week_start_group = QActionGroup(self)
+        week_start_group.setExclusive(True)
+        self._week_start_actions: dict[int, QAction] = {}
+        for wd, label in (
+            (5, "Saturday (Sat – Fri)"),
+            (6, "Sunday (Sun – Sat)"),
+            (0, "Monday (Mon – Sun)"),
+        ):
+            act = QAction(label, self)
+            act.setCheckable(True)
+            act.setChecked(self._first_weekday == wd)
+            act.triggered.connect(lambda _checked=False, d=wd: self.set_first_weekday(d))
+            week_start_group.addAction(act)
+            week_start_menu.addAction(act)
+            self._week_start_actions[wd] = act
+        self._monday_start_action = self._week_start_actions[0]
 
         menu.addSeparator()
 
@@ -944,12 +962,26 @@ class MainWindow(QMainWindow):
         self._repo.set_setting("use_24h", "1" if self._use_24h else "0")
         self.refresh_view()
 
-    def _toggle_week_start_day(self, start_monday: bool) -> None:
-        self._first_weekday = 0 if start_monday else 6
+    def set_first_weekday(self, first_weekday: int) -> None:
+        if first_weekday not in {0, 5, 6}:
+            return
+        self._first_weekday = first_weekday
         self._repo.set_setting("first_weekday", str(self._first_weekday))
-        anchor = self._displayed_week_start + timedelta(days=3)
+        for wd, act in self._week_start_actions.items():
+            act.setChecked(wd == self._first_weekday)
+        if (
+            self._displayed_week_start
+            <= self._focused_date
+            < self._displayed_week_start + timedelta(days=7)
+        ):
+            anchor = self._focused_date
+        else:
+            anchor = self._displayed_week_start + timedelta(days=3)
         self._displayed_week_start = week_start_for(anchor, self._first_weekday)
         self.refresh_view()
+
+    def _toggle_week_start_day(self, start_monday: bool) -> None:
+        self.set_first_weekday(0 if start_monday else DEFAULT_FIRST_WEEKDAY)
 
     def set_view_mode(self, mode: Literal["month", "week", "day", "docs"]) -> None:
         if mode not in {"month", "week", "day", "docs"}:
@@ -1045,9 +1077,7 @@ class MainWindow(QMainWindow):
         cal = QCalendarWidget(pick_menu)
         cal.setGridVisible(False)
         cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
-        cal.setFirstDayOfWeek(
-            Qt.DayOfWeek.Monday if self._first_weekday == 0 else Qt.DayOfWeek.Sunday
-        )
+        cal.setFirstDayOfWeek(_qt_day_of_week(self._first_weekday))
         cal.setSelectedDate(QDate(today.year, today.month, today.day))
 
         def _on_pick(qd: QDate) -> None:
@@ -1182,9 +1212,7 @@ class MainWindow(QMainWindow):
         calendar = QCalendarWidget(menu)
         calendar.setGridVisible(False)
         calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
-        calendar.setFirstDayOfWeek(
-            Qt.DayOfWeek.Monday if self._first_weekday == 0 else Qt.DayOfWeek.Sunday
-        )
+        calendar.setFirstDayOfWeek(_qt_day_of_week(self._first_weekday))
         anchor = self._default_editor_date()
         calendar.setSelectedDate(QDate(anchor.year, anchor.month, anchor.day))
 
@@ -2137,6 +2165,7 @@ class MainWindow(QMainWindow):
             default_date=default_date,
             default_hour=default_hour,
             use_24h=self._use_24h,
+            first_weekday=self._first_weekday,
             parent=self,
         )
         if dialog.exec() != ItemEditorDialog.DialogCode.Accepted:

@@ -9,14 +9,24 @@ from core.calendar_logic import (
     month_grid_dates,
     shift_month,
     split_timed_item_for_week,
+    week_dates,
     week_start_for,
 )
 from core.models import Item, ItemKind, ScheduleKind
 
 
-def test_week_start_monday_and_sunday() -> None:
+def test_week_start_saturday_monday_and_sunday() -> None:
     # 2026-06-03 is a Wednesday
     wed = date(2026, 6, 3)
+    sat_start = week_start_for(wed, first_weekday=5)
+    assert sat_start == date(2026, 5, 30)  # Saturday
+    sat_week = week_dates(sat_start)
+    assert sat_week[0] == date(2026, 5, 30) and sat_week[0].weekday() == 5  # Saturday
+    assert sat_week[-1] == date(2026, 6, 5) and sat_week[-1].weekday() == 4  # Friday
+    assert week_start_for(date(2026, 5, 30), first_weekday=5) == date(2026, 5, 30)
+    assert week_start_for(date(2026, 6, 5), first_weekday=5) == date(2026, 5, 30)
+    assert week_start_for(date(2026, 6, 6), first_weekday=5) == date(2026, 6, 6)
+
     assert week_start_for(wed, first_weekday=0) == date(2026, 6, 1)  # Monday
     assert week_start_for(wed, first_weekday=6) == date(2026, 5, 31)  # Sunday
 
@@ -172,6 +182,11 @@ def test_month_grid_dates_and_shift_month() -> None:
     assert len(grid_mon) == 35
     assert grid_mon[0] == date(2026, 11, 30)
     assert grid_mon[-1] == date(2027, 1, 3)
+
+    grid_sat = month_grid_dates(2026, 12, first_weekday=5)
+    assert len(grid_sat) == 35
+    assert grid_sat[0] == date(2026, 11, 28) and grid_sat[0].weekday() == 5  # Saturday
+    assert grid_sat[-1] == date(2027, 1, 1) and grid_sat[-1].weekday() == 4  # Friday
 
     grid_sun = month_grid_dates(2026, 12, first_weekday=6)
     assert len(grid_sun) == 35
